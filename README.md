@@ -75,3 +75,8 @@ flatpak remote-add --user --no-gpg-verify bramble-local "file://$work/repo"
 flatpak install --user --no-deps --no-related bramble-local io.github._0cwa.BrambleDev
 flatpak run --user io.github._0cwa.BrambleDev
 ```
+
+## Bramble source license
+
+The patcher uses excerpts from the pinned Bramble source, which is licensed
+under GPL-3.0-only. [Bramble license](COPYING.Bramble)
