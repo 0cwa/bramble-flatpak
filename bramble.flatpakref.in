@@ -1,0 +1,12 @@
+[Flatpak Ref]
+Title=Bramble
+Name=io.github._0cwa.Bramble
+Branch=master
+Url=@FLATPAK_REPO_URL@/repo/
+SuggestRemoteName=bramble
+Homepage=https://github.com/@GITHUB_REPOSITORY@
+Comment=Unofficial community-maintained Flatpak package for Bramble
+Description=Community-maintained Flatpak build of Bramble built from upstream source with Flatpak-managed updates.
+RuntimeRepo=https://flathub.org/repo/flathub.flatpakrepo
+IsRuntime=false
+GPGKey=@GPG_KEY@

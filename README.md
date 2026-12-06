@@ -1,82 +1,134 @@
 # Bramble Flatpak
 
-An experimental x86_64 package for Bramble's local vault. It builds Bramble
-`0.22.0-desktop` from source commit `9ca9e1c4e131680cf8be1487f20bac3caf77da72`.
-Flatpak manages updates. The package runs offline with its own app data directory.
-Device sync, cloud backup, browser integration, and login autostart are outside
-this build's scope.
+<img src="icons/hicolor/128x128/apps/io.github._0cwa.Bramble.png" alt="Bramble icon" width="96" align="right">
 
-## Build from local inputs
+[Bramble](https://github.com/bramble-sh/bramble) packaged as a Flatpak built from upstream source (`io.github._0cwa.Bramble`), for `x86_64` and `aarch64` Linux systems.
 
-Use Flatpak Builder, GNOME Platform and SDK 51, and the SDK's matching
-`org.freedesktop.Sdk.Extension.rust-stable`. Preparation uses Python 3, Git,
-tar, Cargo, and pnpm 10.33.0 running on a compatible host Node.js. The build
-uses Node.js 24.22.3 and the Rust compiler supplied by the Flatpak SDK extension.
+> **Unofficial Community-Maintained Flatpak**
+>
+> Per [`bramble-sh/bramble#285`](https://github.com/bramble-sh/bramble/issues/285), this package is maintained independently by the community under `io.github._0cwa.Bramble` rather than as an official upstream build.
+>
+> - **Flatpak, sandbox, or packaging issues:** report to [`0cwa/bramble-flatpak/issues`](https://github.com/0cwa/bramble-flatpak/issues).
+> - **Upstream Bramble application bugs:** report to [`bramble-sh/bramble`](https://github.com/bramble-sh/bramble).
 
-Prepare these inputs before starting the offline build.
+## What this package builds
 
-- A local Bramble Git checkout containing the pinned source commit.
-- A Cargo home prefilled for `clients/desktop/src-tauri/Cargo.lock` and a pnpm
-  store prefilled for the pinned source's `pnpm-lock.yaml` on x86_64. Populate
-  the caches while online from a checkout of that commit with
-  `cargo fetch --locked --manifest-path clients/desktop/src-tauri/Cargo.toml`
-  and `pnpm --store-dir "$pnpm_cache" fetch --frozen-lockfile`. Use the same
-  store base directory for `--pnpm-store-seed`.
-- A directory with the archives below. Save each under the listed filename.
-  The preparation script checks their SHA-256 hashes against the manifest.
+The Flatpak builds Bramble's desktop client from the pinned upstream commit in `bramble-release.json`, with downstream adaptations in `patches/apply.py`:
 
-| Filename | Download |
-| --- | --- |
-| `node-v24.22.3-linux-x64.tar.xz` | [Node.js](https://nodejs.org/dist/v24.22.3/node-v24.22.3-linux-x64.tar.xz) |
-| `pnpm-10.33.0.tgz` | [npm registry](https://registry.npmjs.org/pnpm/-/pnpm-10.33.0.tgz) |
-| `intltool-0.51.0.tar.gz` | [Launchpad](https://launchpad.net/intltool/trunk/0.51.0/+download/intltool-0.51.0.tar.gz), [Ubuntu mirror](https://archive.ubuntu.com/ubuntu/pool/main/i/intltool/intltool_0.51.0.orig.tar.gz) |
-| `libdbusmenu-16.04.0.tar.gz` | [Launchpad](https://launchpad.net/libdbusmenu/16.04/16.04.0/+download/libdbusmenu-16.04.0.tar.gz) |
-| `ayatana-ido-0.10.4.tar.gz` | [Ayatana Indicators](https://codeload.github.com/AyatanaIndicators/ayatana-ido/tar.gz/refs/tags/0.10.4) |
-| `libayatana-indicator-0.9.5.tar.gz` | [Ayatana Indicators](https://codeload.github.com/AyatanaIndicators/libayatana-indicator/tar.gz/refs/tags/0.9.5) |
-| `libayatana-appindicator-0.6.1.tar.gz` | [Ayatana Indicators](https://codeload.github.com/AyatanaIndicators/libayatana-appindicator/tar.gz/refs/tags/0.6.1) |
+- **Flatpak-managed updates:** Bramble's built-in self-updater (`tauri-plugin-updater` / `sigsum`) and login autostart (`tauri-plugin-autostart`) are compiled out via the `flatpak` Cargo feature so Flatpak manages application updates cleanly.
+- **Offline-by-default vault sandbox:** The manifest (`io.github._0cwa.Bramble.yml`) omits `--share=network`, `--filesystem=home`, and `--filesystem=host`. Bramble runs with Wayland (`fallback-x11`), DRI, IPC, status notifier integration, and app-private storage under `~/.var/app/io.github._0cwa.Bramble`.
+- **Optional network access:** If you explicitly want network features inside Bramble, grant network access per user and restart the app:
 
-From the root of this packaging repo, set the input paths and use an empty
-staging directory.
+  ```bash
+  flatpak override --user --share=network io.github._0cwa.Bramble
+  ```
 
-```sh
-bramble_src="$HOME/Dev/bramble"
-archive_dir=/path/to/pinned-archives
-cargo_cache=/path/to/cargo-home
-pnpm_cache=/path/to/pnpm-store
-work="$HOME/agent-scratch/bramble/flatpak-build"
-stage="$work/staging"
+## Installation and automatic updates
 
-mkdir -p "$stage/tarballs"
-cp io.github._0cwa.BrambleDev.yml "$stage/"
-cp "$archive_dir"/* "$stage/tarballs/"
-python3 prepare.py \
-  --repo "$bramble_src" \
-  --staging "$stage" \
-  --cargo-home "$cargo_cache" \
-  --pnpm-store-seed "$pnpm_cache"
+This repository publishes a signed multi-architecture (`x86_64` and `aarch64`) Flatpak repository at:
 
-flatpak run --filesystem="$work":rw org.flatpak.Builder --force-clean \
-  --repo="$work/repo" \
-  --state-dir="$work/state" \
-  "$work/build" "$stage/io.github._0cwa.BrambleDev.yml"
+<https://0cwa.github.io/bramble-flatpak/>
+
+Add the remote and install Bramble with:
+
+```bash
+flatpak remote-add --user --if-not-exists bramble https://0cwa.github.io/bramble-flatpak/bramble.flatpakrepo
+flatpak install --user bramble io.github._0cwa.Bramble
 ```
 
-The build runs pnpm frozen and offline, compiles the Vite frontend, and embeds it
-in the release binary with Cargo locked and offline. Local inputs can be reused
-for subsequent builds.
+After installation, normal Flatpak updates discover new Bramble releases from the same signed remote:
 
-## Install the local export
-
-With GNOME Platform 51 installed, add the unsigned development export as a
-local Flatpak remote.
-
-```sh
-flatpak remote-add --user --no-gpg-verify bramble-local "file://$work/repo"
-flatpak install --user --no-deps --no-related bramble-local io.github._0cwa.BrambleDev
-flatpak run --user io.github._0cwa.BrambleDev
+```bash
+flatpak update --user io.github._0cwa.Bramble
 ```
 
-## Bramble source license
+The standalone app reference is also available for one-click installation:
 
-The patcher uses excerpts from the pinned Bramble source, which is licensed
-under GPL-3.0-only. [Bramble license](COPYING.Bramble)
+```bash
+flatpak install --user https://0cwa.github.io/bramble-flatpak/bramble.flatpakref
+```
+
+This repository publishes `app/io.github._0cwa.Bramble/x86_64/master` and `app/io.github._0cwa.Bramble/aarch64/master`.
+
+> **Note for early prototype testers:** The earlier experimental app ID `io.github._0cwa.BrambleDev` was renamed to `io.github._0cwa.Bramble` for the community repository. Uninstall any older `BrambleDev` prototype (`flatpak uninstall --user io.github._0cwa.BrambleDev`) before installing `io.github._0cwa.Bramble`.
+
+## Building locally
+
+You can build `io.github._0cwa.Bramble` locally either in the CI container image using Podman, or directly with `org.flatpak.Builder` and the `Justfile` targets.
+
+### Container build (Podman)
+
+Install Podman and run the Flathub GNOME 51 build image from the repository root. The named `bramble-flatpak-build` volume keeps Flatpak's SDK, build state, and OSTree repository between runs, and writes the bundle to `out/bramble.flatpak`.
+
+```bash
+mkdir -p out
+podman run --rm --privileged \
+  -v "$PWD":/src \
+  -v "$PWD/out":/out \
+  -v bramble-flatpak-build:/build \
+  -e FLATPAK_USER_DIR=/build/flatpak \
+  ghcr.io/flathub-infra/flatpak-github-actions:gnome-51 \
+  sh -euxc '
+    cd /src
+    flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+    flatpak install --user -y --noninteractive flathub \
+      org.gnome.Platform//51 \
+      org.gnome.Sdk//51 \
+      org.freedesktop.Sdk.Extension.rust-stable//26.08
+    python3 prepare.py
+    flatpak-builder --user --force-clean --install-deps-from=flathub --disable-rofiles-fuse \
+      --state-dir=/build/state --repo=/build/repo \
+      /build/builddir io.github._0cwa.Bramble.yml
+    flatpak build-bundle /build/repo /out/bramble.flatpak io.github._0cwa.Bramble master \
+      --runtime-repo=https://flathub.org/repo/flathub.flatpakrepo
+  '
+```
+
+`--privileged` is required by the supplied build image for Flatpak's bubblewrap/OSTree setup. To clear cached SDKs and build state, run `podman volume rm bramble-flatpak-build`.
+
+### Host `org.flatpak.Builder` and offline mode
+
+With `org.flatpak.Builder`, Node.js 24, Python 3, Cargo, and `just` installed on your host:
+
+```bash
+flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+flatpak install --user -y --noninteractive flathub \
+  org.gnome.Platform//51 \
+  org.gnome.Sdk//51 \
+  org.freedesktop.Sdk.Extension.rust-stable//26.08
+
+python3 prepare.py
+just build
+```
+
+To build completely offline from an existing local Bramble Git checkout and prefilled caches, pass `--repo` / `--offline` to `prepare.py` (for example `python3 prepare.py --repo "$HOME/Dev/bramble" --offline`), then run `flatpak-builder` or `just` targets.
+
+## GitHub Pages publishing setup
+
+The `Publish Flatpak Repository to GitHub Pages` workflow builds unsigned `x86_64` and `aarch64` OSTree repositories in separate unprivileged jobs, transfers each as a short-lived artifact (`bramble-ostree-x86_64` and `bramble-ostree-aarch64`), and uses a separate trusted `aggregate` job to validate, sign, and publish only the exact application refs. It generates `bramble.flatpakrepo`, `bramble.flatpakref`, `bramble.gpg`, `bramble-icon.png`, and `index.html` under the Pages site.
+
+Before the first publish:
+
+1. Create a dedicated GPG key for this Flatpak repository. Back up the private key securely; users trust its public key from the generated descriptors and `bramble.gpg`.
+2. Add `FLATPAK_GPG_PRIVATE_KEY` as an ASCII-armored GitHub Actions secret.
+3. Add `FLATPAK_GPG_KEY_ID` as the signing key ID or fingerprint secret.
+4. The Bramble updater uses the default `github.token` to push commits and tags, then explicitly dispatches downstream CI and release workflows. It dispatches Pages only when `PUBLISH_FLATPAK_REPO` is `true`. Optionally add `GH_TOKEN` as a token authorized to push commits and tags; its pushes trigger downstream workflows automatically instead. Set the repository's default branch to `main` so scheduled workflows use the same maintained branch as builds and publishing.
+5. Set the public repository variable `PUBLISH_FLATPAK_REPO` to `true` after the signing secrets are ready. Automatic publication is restricted to `refs/heads/main`; manual dispatch is also restricted to that ref.
+6. Optionally set `FLATPAK_REPO_URL` to a custom HTTPS Pages site root without the trailing slash or `/repo/`. The workflow appends `/repo/` when it generates repository metadata. To keep the documented URL when the GitHub repository slug is not `bramble-flatpak`, set it to `https://0cwa.github.io/bramble-flatpak`.
+7. In repository **Settings → Pages**, set the source to **GitHub Actions**. A branch/folder Pages source will not deploy this workflow's artifact.
+
+Do not rotate or replace the repository signing key casually. Existing clients that trusted the generated `.flatpakrepo` may reject future updates after a key change; plan rotation as a migration while the old key remains available.
+
+The workflow keeps branch-scoped Actions caches for each architecture's unsigned build repository (`repo-x86_64`, `repo-aarch64`) and the final signed repository (`site/repo`). Cache hits preserve OSTree history and static-delta inputs; a cache miss is safe because both current refs are rebuilt. The final repository is not pruned, so reachable update history is not discarded between successful publishes.
+
+## CI and automatic update publishing
+
+- **`Update Bramble` (`.github/workflows/update-bramble.yml`):** Runs hourly (`cron: "23 * * * *"`) and on manual dispatch. `scripts/update-bramble.py` queries `bramble-sh/bramble` releases, filters out drafts, prereleases, and non-desktop tags (`*-chromium`, `*-firefox`, `*-android`), selects the highest stable `*-desktop` semver release, resolves the exact 40-character commit SHA from the Git tag, checks `packageManager` (`pnpm@...`) in `package.json`, and updates `bramble-release.json`, `io.github._0cwa.Bramble.metainfo.xml`, and (when `pnpm` changes) `io.github._0cwa.Bramble.yml`. Any candidate change must pass `tests/check-publication.sh source`, full `x86_64` and `aarch64` Flatpak builds, and `tests/check-publication.sh installed` before `publish` atomically commits to `main` (`--force-with-lease`) and tags `bramble-v<version>`, then reconciles `release.yml`, `build.yml`, and (when `PUBLISH_FLATPAK_REPO=true`) `pages-flatpak-repo.yml`.
+- **`CI Build Flatpak` (`.github/workflows/build.yml`):** Builds and verifies both `x86_64` and `aarch64` bundles on pushes to `main`, pull requests, and manual dispatches.
+- **`Release Flatpak` (`.github/workflows/release.yml`):** Triggers on `v*` and `bramble-v*` tags (or manual dispatch with `tag`), verifies pinned inputs and both architecture bundles, and publishes `bramble-x86_64.flatpak`, `bramble-aarch64.flatpak`, `.sha256`, `.verification.txt`, and `SHA256SUMS` to the GitHub Release.
+- **`Publish Flatpak Repository to GitHub Pages` (`.github/workflows/pages-flatpak-repo.yml`):** Trust-separated `build` → `aggregate` → `deploy` pipeline publishing signed `x86_64` and `aarch64` OSTree refs to GitHub Pages.
+- **`Validate Pages artifact handoff (unsigned)` (`.github/workflows/pages-artifact-handoff-test.yml`):** Round-trips unsigned `x86_64` and `aarch64` fixture artifacts and runs `scripts/check-pages-artifact-contract.py` whenever the Pages workflow or contract checker changes.
+
+## License
+
+The downstream patcher and packaging adaptations for Bramble are licensed under `GPL-3.0-only`. See [COPYING.Bramble](COPYING.Bramble).
