@@ -91,7 +91,7 @@ modules:
       - -DENABLE_TESTS=OFF
     sources:
       - type: archive
-        url: https://codeload.github.com/AyatanaIndicators/ayatana-ido/tar.gz/refs/tags/0.10.4
+        url: https://github.com/AyatanaIndicators/ayatana-ido/archive/refs/tags/0.10.4.tar.gz
         sha256: bd59abd5f1314e411d0d55ce3643e91cef633271f58126be529de5fb71c5ab38
   - name: libayatana-indicator
     buildsystem: cmake-ninja
@@ -107,7 +107,7 @@ modules:
       - -DENABLE_TESTS=OFF
     sources:
       - type: archive
-        url: https://codeload.github.com/AyatanaIndicators/libayatana-indicator/tar.gz/refs/tags/0.9.5
+        url: https://github.com/AyatanaIndicators/libayatana-indicator/archive/refs/tags/0.9.5.tar.gz
         sha256: 73d71c908b803f12e4a5ecd8392511b58afbdd0c82ad7909611a17bb7847c5c8
   - name: libayatana-appindicator
     buildsystem: cmake-ninja
@@ -127,7 +127,7 @@ modules:
       - -DENABLE_BINDINGS_VALA=OFF
     sources:
       - type: archive
-        url: https://codeload.github.com/AyatanaIndicators/libayatana-appindicator/tar.gz/refs/tags/0.6.1
+        url: https://github.com/AyatanaIndicators/libayatana-appindicator/archive/refs/tags/0.6.1.tar.gz
         sha256: 56c0b938ffaa3e17b10c38d3e54c16d316f41f0da61949eda028adbf19ee767f
   - name: bramble
     buildsystem: simple
