@@ -349,8 +349,12 @@ def run_cargo_vendor(
 	if offline and not effective_cargo_home.is_dir():
 		raise SystemExit(f"Cargo cache does not exist: {effective_cargo_home}")
 	effective_cargo_home.mkdir(parents=True, exist_ok=True)
+	# Pre-create vendor dir outside bwrap: inside containers running as root over a
+	# runner-owned bind mount, flatpak run drops CAP_DAC_OVERRIDE so cargo cannot
+	# mkdir directly under staging.
+	vendor.mkdir(parents=True, exist_ok=True)
 
-	fs_paths = {str(staging), str(source.parent), str(vendor.parent), str(effective_cargo_home)}
+	fs_paths = {str(staging), str(source.parent), str(vendor), str(effective_cargo_home)}
 	flatpak_args = [
 		"flatpak",
 		"run",
