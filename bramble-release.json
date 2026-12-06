@@ -1,0 +1,9 @@
+{
+  "upstream_repo": "bramble-sh/bramble",
+  "version": "0.25.1",
+  "tag": "0.25.1-desktop",
+  "commit": "e562dd84c2ca9beab8b991487aead369417d46b1",
+  "release_date": "2026-12-05",
+  "pnpm_version": "10.33.0",
+  "pnpm_sha256": "bfcc1bcbad279b13a516c446a75b3c58b6904b45d57a1951411015e50b751a80"
+}

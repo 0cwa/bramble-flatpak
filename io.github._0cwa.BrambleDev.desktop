@@ -1,8 +1,0 @@
-[Desktop Entry]
-Name=Bramble
-Comment=Offline-first password manager
-Exec=bramble-desktop
-Icon=io.github._0cwa.BrambleDev
-Terminal=false
-Type=Application
-Categories=Utility;Security;
