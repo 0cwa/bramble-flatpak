@@ -15,6 +15,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
+import urllib.error
 import xml.etree.ElementTree as ET
 
 
@@ -209,6 +211,35 @@ class UpdateBrambleTests(unittest.TestCase):
                 fetch_bytes=lambda u: (_ for _ in ()).throw(AssertionError(f"Should not fetch {u} on unchanged pnpm")),
             )
             self.assertEqual(noop_out["changed"], "false")
+
+    def test_http_get_json_falls_back_to_gh_on_unauthenticated_rate_limit(self):
+        url = "https://api.github.com/repos/bramble-sh/bramble/releases?per_page=30"
+        rate_limit = urllib.error.HTTPError(url, 403, "rate limit exceeded", hdrs=None, fp=None)
+        fake_proc = subprocess.CompletedProcess(["gh", "api", "repos/bramble-sh/bramble/releases?per_page=30"], 0, stdout='[{"tag_name": "0.25.1-desktop"}]', stderr="")
+
+        with (
+            mock.patch.dict(os.environ, {}, clear=True),
+            mock.patch.object(update_bramble, "http_get_bytes", side_effect=rate_limit),
+            mock.patch.object(update_bramble.shutil, "which", return_value="/usr/bin/gh"),
+            mock.patch.object(update_bramble.subprocess, "run", return_value=fake_proc) as mock_run,
+        ):
+            data = update_bramble.http_get_json(url)
+            self.assertEqual(data, [{"tag_name": "0.25.1-desktop"}])
+            mock_run.assert_called_once_with(
+                ["gh", "api", "repos/bramble-sh/bramble/releases?per_page=30"],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+
+        with (
+            mock.patch.dict(os.environ, {"GITHUB_TOKEN": "present"}, clear=True),
+            mock.patch.object(update_bramble, "http_get_bytes", side_effect=rate_limit),
+            mock.patch.object(update_bramble.subprocess, "run") as mock_run,
+        ):
+            with self.assertRaises(urllib.error.HTTPError):
+                update_bramble.http_get_json(url)
+            mock_run.assert_not_called()
 
 
 class PagesArtifactContractTests(unittest.TestCase):

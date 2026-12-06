@@ -10,6 +10,9 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
+import subprocess
+import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -144,8 +147,29 @@ def http_get_bytes(url: str, headers: dict[str, str] | None = None) -> bytes:
 
 
 def http_get_json(url: str) -> dict | list:
-    """Fetch and decode JSON from the GitHub API."""
-    payload = http_get_bytes(url, headers=_github_headers())
+    """Fetch and decode JSON from the GitHub API, falling back to gh on unauthenticated rate limits."""
+    try:
+        payload = http_get_bytes(url, headers=_github_headers())
+    except urllib.error.HTTPError as error:
+        has_env_token = bool(os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN"))
+        if (
+            not has_env_token
+            and error.code in (403, 429)
+            and url.startswith("https://api.github.com/")
+            and shutil.which("gh") is not None
+        ):
+            endpoint = url.removeprefix("https://api.github.com/")
+            try:
+                result = subprocess.run(
+                    ["gh", "api", endpoint],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                )
+            except subprocess.CalledProcessError:
+                raise error
+            return json.loads(result.stdout)
+        raise
     return json.loads(payload.decode("utf-8"))
 
 
