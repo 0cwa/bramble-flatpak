@@ -15,11 +15,17 @@ case ${1:-} in
         done
         if command -v desktop-file-validate >/dev/null 2>&1; then
             desktop-file-validate io.github._0cwa.Bramble.desktop
+        elif [[ "${CI:-}" == "true" ]]; then
+            echo "desktop-file-validate is required in CI." >&2
+            exit 1
         else
             echo "Note: desktop-file-validate not installed; skipping desktop-file-validate." >&2
         fi
         if command -v appstreamcli >/dev/null 2>&1; then
             appstreamcli validate --no-net --pedantic io.github._0cwa.Bramble.metainfo.xml
+        elif [[ "${CI:-}" == "true" ]]; then
+            echo "appstreamcli is required in CI." >&2
+            exit 1
         else
             echo "Note: appstreamcli not installed; skipping appstreamcli validate." >&2
         fi

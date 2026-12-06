@@ -164,7 +164,7 @@ class UpdateBrambleTests(unittest.TestCase):
             pkg_b64 = base64.b64encode(b'{"packageManager": "pnpm@10.34.0"}').decode("ascii")
 
             def fake_json(url: str):
-                if url == "https://api.github.com/repos/bramble-sh/bramble/releases?per_page=30":
+                if url == "https://api.github.com/repos/bramble-sh/bramble/releases?per_page=100":
                     return [
                         {"tag_name": "1.47.2-chromium", "draft": False, "prerelease": False, "published_at": "2026-12-05T05:00:00Z"},
                         {"tag_name": "0.25.1-desktop", "draft": False, "prerelease": False, "published_at": "2026-12-05T05:45:43Z"},

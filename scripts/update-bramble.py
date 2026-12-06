@@ -195,8 +195,10 @@ def run_update(
     pin_text = pin_path.read_text(encoding="utf-8")
     pin_data = json.loads(pin_text)
     upstream_repo = str(pin_data.get("upstream_repo") or "bramble-sh/bramble")
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", upstream_repo):
+        raise ValueError(f"Invalid upstream_repo in {pin_path}: {upstream_repo!r}")
 
-    releases = fetch_json(f"https://api.github.com/repos/{upstream_repo}/releases?per_page=30")
+    releases = fetch_json(f"https://api.github.com/repos/{upstream_repo}/releases?per_page=100")
     if not isinstance(releases, list):
         raise ValueError("Unexpected GitHub releases payload")
     latest = select_latest_desktop_release(releases)

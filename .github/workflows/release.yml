@@ -72,8 +72,8 @@ jobs:
           set -euo pipefail
 
           arch="${{ matrix.variant.arch }}"
-          flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
-          flatpak install --user -y --noninteractive flathub \
+          flatpak remote-add --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+          flatpak install -y --noninteractive flathub \
             org.gnome.Platform//51 \
             org.gnome.Sdk//51 \
             org.freedesktop.Sdk.Extension.rust-stable//26.08
@@ -81,7 +81,6 @@ jobs:
           python3 prepare.py
 
           flatpak-builder \
-            --user \
             --disable-rofiles-fuse \
             --force-clean \
             --install-deps-from=flathub \

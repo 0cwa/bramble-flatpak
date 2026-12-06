@@ -20,6 +20,7 @@ REPO_ROOT = Path(__file__).resolve().parent
 DEFAULT_RELEASE_FILE = REPO_ROOT / "bramble-release.json"
 APP_ID = "io.github._0cwa.Bramble"
 SDK_REF = "org.gnome.Sdk//51"
+SDK_RUST_EXT_REF = "org.freedesktop.Sdk.Extension.rust-stable//26.08"
 SDK_CARGO = "/usr/lib/sdk/rust-stable/bin/cargo"
 
 
@@ -52,6 +53,8 @@ def load_release_metadata(path: Path = DEFAULT_RELEASE_FILE) -> dict[str, str]:
 	missing = [key for key in required if not isinstance(data.get(key), str) or not data[key]]
 	if missing:
 		raise SystemExit(f"release file {path} missing required keys: {', '.join(missing)}")
+	if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", data["upstream_repo"]):
+		raise SystemExit(f"invalid upstream_repo in {path}: {data['upstream_repo']!r}")
 	if not re.fullmatch(r"[0-9a-f]{40}", data["commit"]):
 		raise SystemExit(f"invalid commit SHA in {path}: {data['commit']!r}")
 	if not re.fullmatch(r"[0-9a-f]{64}", data["pnpm_sha256"]):
@@ -286,23 +289,21 @@ def resolve_pnpm_command(
 
 
 def detect_sdk_installation() -> list[str]:
-	"""Return ['--user'] or ['--system'] for the installed GNOME SDK, or [] if default."""
-	for flag in ("--user", "--system"):
-		probe = subprocess.run(
-			["flatpak", "info", flag, SDK_REF],
-			stdout=subprocess.DEVNULL,
-			stderr=subprocess.DEVNULL,
-		)
-		if probe.returncode == 0:
-			return [flag]
-	probe = subprocess.run(
-		["flatpak", "info", SDK_REF],
-		stdout=subprocess.DEVNULL,
-		stderr=subprocess.DEVNULL,
+	"""Return ['--user'] or ['--system'] for the installed GNOME SDK + rust-stable extension."""
+	for flags in (["--user"], ["--system"], []):
+		if all(
+			subprocess.run(
+				["flatpak", "info", *flags, ref],
+				stdout=subprocess.DEVNULL,
+				stderr=subprocess.DEVNULL,
+			).returncode
+			== 0
+			for ref in (SDK_REF, SDK_RUST_EXT_REF)
+		):
+			return flags
+	raise SystemExit(
+		f"cargo not on PATH and Flatpak SDK {SDK_REF} + {SDK_RUST_EXT_REF} are not installed together"
 	)
-	if probe.returncode == 0:
-		return []
-	raise SystemExit(f"cargo not on PATH and Flatpak SDK {SDK_REF} is not installed")
 
 
 def run_cargo_vendor(
