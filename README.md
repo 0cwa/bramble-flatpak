@@ -98,8 +98,10 @@ flatpak install --user -y --noninteractive flathub \
   org.freedesktop.Sdk.Extension.rust-stable//26.08
 
 python3 prepare.py
-just build
+FLATPAK_BUILDER="flatpak run org.flatpak.Builder" just build
 ```
+
+`just build` runs plain `flatpak-builder` unless `FLATPAK_BUILDER` is set, so a host with a native `flatpak-builder` can omit the variable.
 
 To build completely offline from an existing local Bramble Git checkout and prefilled caches, pass `--repo` / `--offline` to `prepare.py` (for example `python3 prepare.py --repo "$HOME/Dev/bramble" --offline`), then run `flatpak-builder` or `just` targets.
 

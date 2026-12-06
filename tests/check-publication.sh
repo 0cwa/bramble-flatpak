@@ -80,6 +80,19 @@ PY
         work_dir=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/bramble-installed-checks.XXXXXXXX")
         trap 'rm -rf -- "$work_dir"' EXIT
 
+        # Hardened hosts may ship a non-executable /usr/bin/ostree; fall back to the
+        # copy inside org.flatpak.Builder. CI images have a working ostree on PATH.
+        if ! ostree --version >/dev/null 2>&1; then
+            if flatpak info org.flatpak.Builder >/dev/null 2>&1; then
+                ostree() {
+                    flatpak run --filesystem="$work_dir" --command=ostree org.flatpak.Builder "$@"
+                }
+            else
+                echo "ostree is not runnable and org.flatpak.Builder is not installed" >&2
+                exit 1
+            fi
+        fi
+
         repo_dir="$work_dir/repo"
         ostree init --repo="$repo_dir" --mode=bare-user
         flatpak build-import-bundle "$repo_dir" "$bundle"
