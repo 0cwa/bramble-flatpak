@@ -1,0 +1,16 @@
+source/
+cargo-vendor/
+pnpm-store/
+PREPARED_FROM
+.prepare-cache/
+.flatpak-builder/
+builddir/
+builddir-*/
+repo/
+repo-*/
+site/
+*.flatpak
+*.flatpak.sha256
+*.verification.txt
+__pycache__/
+*.pyc

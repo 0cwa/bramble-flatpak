@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github._0cwa.Bramble</id>
+  <name>Bramble</name>
+  <summary>Offline-first password manager (unofficial community build)</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-only</project_license>
+  <developer id="io.github._0cwa">
+    <name>Community contributors (0cwa)</name>
+  </developer>
+  <description>
+    <p>
+      Bramble is an offline-first password manager with locally encrypted vaults. There is no account and no central server holding your passwords or vault data.
+    </p>
+    <p>
+      This is an unofficial community-maintained Flatpak build packaged under the application ID io.github._0cwa.Bramble. Updates are managed through Flatpak, and the sandbox runs offline without network access by default.
+    </p>
+    <p>
+      Please report Flatpak packaging issues to the 0cwa/bramble-flatpak repository rather than upstream Bramble.
+    </p>
+  </description>
+  <launchable type="desktop-id">io.github._0cwa.Bramble.desktop</launchable>
+  <url type="homepage">https://bramble.sh</url>
+  <url type="bugtracker">https://github.com/0cwa/bramble-flatpak/issues</url>
+  <url type="vcs-browser">https://github.com/0cwa/bramble-flatpak</url>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.25.1" date="2026-12-05">
+      <url type="details">https://github.com/bramble-sh/bramble/releases/tag/0.25.1-desktop</url>
+      <description>
+        <p>Initial unofficial community Flatpak release tracking upstream Bramble 0.25.1-desktop with x86_64 and aarch64 support.</p>
+      </description>
+    </release>
+  </releases>
+</component>

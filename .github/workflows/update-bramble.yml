@@ -1,0 +1,340 @@
+name: Update Bramble
+
+on:
+  schedule:
+    - cron: "23 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: update-bramble
+  cancel-in-progress: false
+
+jobs:
+  update:
+    name: Prepare latest upstream candidate
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.update.outputs.version }}
+      tag: ${{ steps.prepare.outputs.tag }}
+      upstream_tag: ${{ steps.update.outputs.upstream_tag }}
+      base_sha: ${{ steps.prepare.outputs.base_sha }}
+      release_json_sha256: ${{ steps.prepare.outputs.release_json_sha256 }}
+      metainfo_sha256: ${{ steps.prepare.outputs.metainfo_sha256 }}
+      manifest_sha256: ${{ steps.prepare.outputs.manifest_sha256 }}
+      needs_validation: ${{ steps.prepare.outputs.needs_validation }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Prepare latest Bramble release pins
+        id: update
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/update-bramble.py
+
+      - name: Identify candidate and existing release
+        id: prepare
+        env:
+          VERSION: ${{ steps.update.outputs.version }}
+          UPSTREAM_TAG: ${{ steps.update.outputs.upstream_tag }}
+        run: |
+          set -euo pipefail
+
+          tag="bramble-v${VERSION}"
+          git check-ref-format "refs/tags/$tag"
+          base_sha="$(git rev-parse --verify 'HEAD^{commit}')"
+          release_json_sha256="$(sha256sum bramble-release.json | cut -d ' ' -f 1)"
+          metainfo_sha256="$(sha256sum io.github._0cwa.Bramble.metainfo.xml | cut -d ' ' -f 1)"
+          manifest_sha256="$(sha256sum io.github._0cwa.Bramble.yml | cut -d ' ' -f 1)"
+          remote_tag="$(git ls-remote --tags origin "refs/tags/$tag")"
+          needs_validation=true
+
+          # A repeated check needs no rebuild, but can recover a missing dispatch.
+          if git diff --quiet -- bramble-release.json io.github._0cwa.Bramble.metainfo.xml io.github._0cwa.Bramble.yml; then
+            if [ -n "$remote_tag" ]; then
+              needs_validation=false
+            fi
+          elif [ -n "$remote_tag" ]; then
+            echo "Release tag $tag already exists for different candidate inputs." >&2
+            exit 1
+          fi
+          git diff --exit-code -- . \
+            ':(exclude)bramble-release.json' \
+            ':(exclude)io.github._0cwa.Bramble.metainfo.xml' \
+            ':(exclude)io.github._0cwa.Bramble.yml'
+
+          {
+            echo "tag=$tag"
+            echo "upstream_tag=$UPSTREAM_TAG"
+            echo "base_sha=$base_sha"
+            echo "release_json_sha256=$release_json_sha256"
+            echo "metainfo_sha256=$metainfo_sha256"
+            echo "manifest_sha256=$manifest_sha256"
+            echo "needs_validation=$needs_validation"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Upload candidate files
+        if: steps.prepare.outputs.needs_validation == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: bramble-update-candidate
+          path: |
+            bramble-release.json
+            io.github._0cwa.Bramble.metainfo.xml
+            io.github._0cwa.Bramble.yml
+          if-no-files-found: error
+          retention-days: 1
+
+  validate:
+    name: Build and test candidate (${{ matrix.variant.arch }})
+    needs: update
+    if: needs.update.outputs.needs_validation == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        variant:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.variant.runner }}
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51
+      options: --privileged
+      volumes:
+        - /var/lib/flatpak
+    outputs:
+      tree_sha: ${{ steps.candidate.outputs.tree_sha }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.update.outputs.base_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Download candidate files
+        uses: actions/download-artifact@v8
+        with:
+          name: bramble-update-candidate
+          path: ${{ runner.temp }}/bramble-update-candidate
+
+      - name: Apply exact candidate inputs
+        id: candidate
+        shell: bash
+        env:
+          RELEASE_JSON_SHA256: ${{ needs.update.outputs.release_json_sha256 }}
+          METAINFO_SHA256: ${{ needs.update.outputs.metainfo_sha256 }}
+          MANIFEST_SHA256: ${{ needs.update.outputs.manifest_sha256 }}
+        run: |
+          set -euo pipefail
+
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          candidate_dir="$RUNNER_TEMP/bramble-update-candidate"
+          printf '%s  %s\n' "$RELEASE_JSON_SHA256" "$candidate_dir/bramble-release.json" | sha256sum --check --status
+          printf '%s  %s\n' "$METAINFO_SHA256" "$candidate_dir/io.github._0cwa.Bramble.metainfo.xml" | sha256sum --check --status
+          printf '%s  %s\n' "$MANIFEST_SHA256" "$candidate_dir/io.github._0cwa.Bramble.yml" | sha256sum --check --status
+
+          cp -- "$candidate_dir/bramble-release.json" bramble-release.json
+          cp -- "$candidate_dir/io.github._0cwa.Bramble.metainfo.xml" io.github._0cwa.Bramble.metainfo.xml
+          cp -- "$candidate_dir/io.github._0cwa.Bramble.yml" io.github._0cwa.Bramble.yml
+
+          git add bramble-release.json io.github._0cwa.Bramble.metainfo.xml io.github._0cwa.Bramble.yml
+          echo "tree_sha=$(git write-tree)" >> "$GITHUB_OUTPUT"
+          echo "SOURCE_DATE_EPOCH=$(git show -s --format=%ct HEAD)" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+
+      - name: Check candidate source
+        run: bash tests/check-publication.sh source
+
+      - name: Build candidate bundle
+        id: build-candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          arch="${{ matrix.variant.arch }}"
+          flatpak remote-add --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+          flatpak install -y --noninteractive flathub \
+            org.gnome.Platform//51 \
+            org.gnome.Sdk//51 \
+            org.freedesktop.Sdk.Extension.rust-stable//26.08
+
+          python3 prepare.py
+
+          flatpak-builder \
+            --disable-rofiles-fuse \
+            --force-clean \
+            --install-deps-from=flathub \
+            --arch="$arch" \
+            --repo="repo-candidate-${arch}" \
+            "builddir-candidate-${arch}" \
+            io.github._0cwa.Bramble.yml
+
+          flatpak build-bundle \
+            --arch="$arch" \
+            --runtime-repo="https://flathub.org/repo/flathub.flatpakrepo" \
+            "repo-candidate-${arch}" \
+            "bramble-candidate-${arch}.flatpak" \
+            io.github._0cwa.Bramble \
+            master
+
+      - name: Summarize candidate build result
+        if: always()
+        env:
+          VERSION: ${{ needs.update.outputs.version }}
+          UPSTREAM_TAG: ${{ needs.update.outputs.upstream_tag }}
+          ARCH: ${{ matrix.variant.arch }}
+          BUILD_OUTCOME: ${{ steps.build-candidate.outcome }}
+        run: |
+          set -euo pipefail
+          {
+            echo "## Bramble candidate ${VERSION} (${ARCH})"
+            echo
+            echo "- Upstream tag: ${UPSTREAM_TAG}"
+            echo "- Bundle build outcome: ${BUILD_OUTCOME}"
+            if [ "$BUILD_OUTCOME" = failure ]; then
+              echo '- The pinned upstream source could not be built into the candidate Flatpak bundle. Review the Build candidate bundle log; upstream patches or dependencies may need updating.'
+            elif [ "$BUILD_OUTCOME" = skipped ]; then
+              echo '- Validation stopped before the candidate bundle build. Review the preceding failed step.'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Check installed candidate
+        run: bash tests/check-publication.sh installed "bramble-candidate-${{ matrix.variant.arch }}.flatpak"
+
+      - name: Verify candidate stayed unchanged
+        shell: bash
+        env:
+          VALIDATED_TREE: ${{ steps.candidate.outputs.tree_sha }}
+        run: |
+          set -euo pipefail
+
+          git diff --exit-code
+          test "$(git write-tree)" = "$VALIDATED_TREE"
+
+  publish:
+    name: Publish validated candidate and reconcile workflows
+    needs: [update, validate]
+    if: ${{ always() && !cancelled() && github.ref == 'refs/heads/main' && needs.update.result == 'success' && (needs.update.outputs.needs_validation == 'false' || needs.validate.result == 'success') }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.update.outputs.base_sha }}
+          fetch-depth: 0
+          token: ${{ secrets.GH_TOKEN || github.token }}
+
+      - name: Download validated candidate files
+        if: needs.update.outputs.needs_validation == 'true'
+        uses: actions/download-artifact@v8
+        with:
+          name: bramble-update-candidate
+          path: ${{ runner.temp }}/bramble-update-candidate
+
+      - name: Commit validated update and tag release
+        id: publish
+        env:
+          VERSION: ${{ needs.update.outputs.version }}
+          RELEASE_TAG: ${{ needs.update.outputs.tag }}
+          BASE_SHA: ${{ needs.update.outputs.base_sha }}
+          RELEASE_JSON_SHA256: ${{ needs.update.outputs.release_json_sha256 }}
+          METAINFO_SHA256: ${{ needs.update.outputs.metainfo_sha256 }}
+          MANIFEST_SHA256: ${{ needs.update.outputs.manifest_sha256 }}
+          NEEDS_VALIDATION: ${{ needs.update.outputs.needs_validation }}
+          VALIDATED_TREE: ${{ needs.validate.outputs.tree_sha }}
+        run: |
+          set -euo pipefail
+
+          tag="$RELEASE_TAG"
+          test "$(git rev-parse --verify 'HEAD^{commit}')" = "$BASE_SHA"
+          remote_main="$(git ls-remote --heads origin refs/heads/main | cut -f 1)"
+          if [ "$remote_main" != "$BASE_SHA" ]; then
+            echo 'main changed during this update; the next scheduled check will retry.' >&2
+            exit 1
+          fi
+          remote_tag="$(git ls-remote --tags origin "refs/tags/$tag")"
+          if [ "$NEEDS_VALIDATION" = false ]; then
+            test -n "$remote_tag"
+            echo "Pins and release tag $tag are already current."
+            exit 0
+          fi
+
+          test "$NEEDS_VALIDATION" = true
+          test -n "$VALIDATED_TREE"
+          test -z "$remote_tag"
+
+          candidate_dir="$RUNNER_TEMP/bramble-update-candidate"
+          printf '%s  %s\n' "$RELEASE_JSON_SHA256" "$candidate_dir/bramble-release.json" | sha256sum --check --status
+          printf '%s  %s\n' "$METAINFO_SHA256" "$candidate_dir/io.github._0cwa.Bramble.metainfo.xml" | sha256sum --check --status
+          printf '%s  %s\n' "$MANIFEST_SHA256" "$candidate_dir/io.github._0cwa.Bramble.yml" | sha256sum --check --status
+
+          cp -- "$candidate_dir/bramble-release.json" bramble-release.json
+          cp -- "$candidate_dir/io.github._0cwa.Bramble.metainfo.xml" io.github._0cwa.Bramble.metainfo.xml
+          cp -- "$candidate_dir/io.github._0cwa.Bramble.yml" io.github._0cwa.Bramble.yml
+
+          git add bramble-release.json io.github._0cwa.Bramble.metainfo.xml io.github._0cwa.Bramble.yml
+          git diff --exit-code
+          test "$(git write-tree)" = "$VALIDATED_TREE"
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # A missing tag for unchanged inputs also gets a commit, so main's
+          # expected old SHA participates in the same atomic compare-and-swap.
+          git commit --allow-empty -m "chore: release Bramble ${VERSION}"
+          git tag -a "$tag" -m "Bramble ${VERSION}"
+          git push --atomic --force-with-lease="refs/heads/main:$BASE_SHA" \
+            origin HEAD:refs/heads/main "refs/tags/$tag"
+
+      - name: Reconcile downstream workflows for the default token
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CUSTOM_TOKEN: ${{ secrets.GH_TOKEN }}
+          RELEASE_TAG: ${{ needs.update.outputs.tag }}
+          PUBLISH_FLATPAK_REPO: ${{ vars.PUBLISH_FLATPAK_REPO }}
+        run: |
+          set -euo pipefail
+
+          # PAT pushes trigger workflows automatically; GITHUB_TOKEN pushes do not.
+          if [ -n "$CUSTOM_TOKEN" ]; then
+            exit 0
+          fi
+
+          # Existing tags also reach this step: retry a missing dispatch after a
+          # partial failure without repeating requests that already created runs.
+          dispatch_if_missing() {
+            local workflow="$1" ref="$2" sha="$3" runs
+            shift 3
+            runs="$(gh api --method GET \
+              "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs" \
+              -f head_sha="$sha" -f per_page=100 --paginate \
+              | jq --arg ref "$ref" -r '.workflow_runs[] |
+                  select(.head_branch == $ref and
+                    (.event == "push" or .event == "workflow_dispatch")) | .id')"
+            if [ -n "$runs" ]; then
+              echo "$workflow already has a run for $ref ($sha); rerun it in Actions if needed."
+              return
+            fi
+            gh workflow run "$workflow" --repo "$GITHUB_REPOSITORY" --ref "$ref" "$@"
+          }
+
+          git fetch --no-tags origin "refs/tags/$RELEASE_TAG:refs/tags/$RELEASE_TAG"
+          release_sha="$(git rev-parse --verify "refs/tags/${RELEASE_TAG}^{commit}")"
+          main_sha="$(git rev-parse --verify 'HEAD^{commit}')"
+          dispatch_if_missing release.yml "$RELEASE_TAG" "$release_sha" -f tag="$RELEASE_TAG"
+          dispatch_if_missing build.yml main "$main_sha"
+          if [ "$PUBLISH_FLATPAK_REPO" = true ]; then
+            dispatch_if_missing pages-flatpak-repo.yml main "$main_sha"
+          fi

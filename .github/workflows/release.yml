@@ -1,0 +1,223 @@
+name: Release Flatpak
+
+on:
+  push:
+    tags:
+      - "v*"
+      - "bramble-v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to release, for example bramble-v0.25.1"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and verify (${{ matrix.variant.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        variant:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.variant.runner }}
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51
+      options: --privileged
+      # Preserve the image's SDKs on a writable volume, outside overlayfs.
+      volumes:
+        - /var/lib/flatpak
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+
+      - name: Check release source
+        run: bash tests/check-publication.sh source
+
+      - name: Set stable build timestamp
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+          commit="$(git rev-parse --verify 'HEAD^{commit}')"
+          source_date_epoch="$(git show -s --format=%ct "$commit")"
+
+          if [[ ! "$source_date_epoch" =~ ^[0-9]+$ ]]; then
+            echo "Could not determine a numeric SOURCE_DATE_EPOCH for $commit." >&2
+            exit 1
+          fi
+
+          echo "SOURCE_DATE_EPOCH=$source_date_epoch" >> "$GITHUB_ENV"
+          echo "RELEASE_SOURCE_SHA=$commit" >> "$GITHUB_ENV"
+          echo "Using SOURCE_DATE_EPOCH=$source_date_epoch from commit $commit."
+
+      - name: Build release bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          arch="${{ matrix.variant.arch }}"
+          flatpak remote-add --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+          flatpak install -y --noninteractive flathub \
+            org.gnome.Platform//51 \
+            org.gnome.Sdk//51 \
+            org.freedesktop.Sdk.Extension.rust-stable//26.08
+
+          python3 prepare.py
+
+          flatpak-builder \
+            --disable-rofiles-fuse \
+            --force-clean \
+            --install-deps-from=flathub \
+            --arch="$arch" \
+            --repo="repo-${arch}-release" \
+            "builddir-${arch}-release" \
+            io.github._0cwa.Bramble.yml
+
+          flatpak build-bundle \
+            --arch="$arch" \
+            --runtime-repo="https://flathub.org/repo/flathub.flatpakrepo" \
+            "repo-${arch}-release" \
+            "bramble-${arch}.flatpak" \
+            io.github._0cwa.Bramble \
+            master
+
+      - name: Check installed release bundle
+        run: bash tests/check-publication.sh installed "bramble-${{ matrix.variant.arch }}.flatpak"
+
+      - name: Verify release inputs and bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          arch="${{ matrix.variant.arch }}"
+          bundle="bramble-${arch}.flatpak"
+          metadata="bramble-${arch}.verification.txt"
+
+          python3 - <<'PY'
+          import json
+          import re
+          from pathlib import Path
+
+          pin = json.loads(Path("bramble-release.json").read_text(encoding="utf-8"))
+          commit = str(pin.get("commit") or "")
+          if not re.fullmatch(r"[0-9a-f]{40}", commit):
+              raise SystemExit(f"bramble-release.json commit must be 40-char hex, got {commit!r}")
+          pnpm_sha = str(pin.get("pnpm_sha256") or "")
+          if not re.fullmatch(r"[0-9a-f]{64}", pnpm_sha):
+              raise SystemExit(f"bramble-release.json pnpm_sha256 must be 64-char hex, got {pnpm_sha!r}")
+
+          manifest = Path("io.github._0cwa.Bramble.yml").read_text(encoding="utf-8")
+          urls = re.findall(r"^[ \t]*url:[ \t]*(\S+)[ \t]*$", manifest, re.MULTILINE)
+          if not urls:
+              raise SystemExit("Manifest has no source URLs to verify")
+          for url in urls:
+              if not url.startswith("https://"):
+                  raise SystemExit(f"Manifest source URL must use HTTPS: {url}")
+              if re.search(r"(?:^|/)(?:latest(?:/download)?|download/latest)(?:/|$)", url):
+                  raise SystemExit(f"Release inputs must be pinned to immutable URLs, not latest: {url}")
+
+          # Verify every source item containing a url: also carries a 64-hex sha256:.
+          blocks = re.split(r"(?m)^[ \t]*-[ \t]+type:[ \t]*\S+[ \t]*$", manifest)[1:]
+          url_blocks = [b for b in blocks if re.search(r"^[ \t]*url:[ \t]*\S+", b, re.MULTILINE)]
+          if len(url_blocks) != len(urls):
+              raise SystemExit(f"Expected {len(urls)} source blocks with url:, found {len(url_blocks)}")
+          for block in url_blocks:
+              # Stop before next top-level module key (build-commands, etc.) if present.
+              source_chunk = re.split(r"(?m)^[ \t]{2,6}(?:build-commands|config-opts|build-options|cleanup|modules):", block)[0]
+              if not re.search(r"^[ \t]*sha256:[ \t]*[0-9a-f]{64}[ \t]*$", source_chunk, re.MULTILINE):
+                  raise SystemExit(f"Source block missing 64-hex sha256:\n{source_chunk.strip()}")
+          PY
+
+          sha256sum "$bundle" > "$bundle.sha256"
+
+          {
+            echo "Release verification"
+            echo "Repository: $GITHUB_REPOSITORY"
+            echo "Workflow: $GITHUB_WORKFLOW"
+            echo "Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo "Architecture: $arch"
+            echo "Git ref: $GITHUB_REF"
+            echo "Git SHA: ${RELEASE_SOURCE_SHA:?Missing checked-out source commit}"
+            echo "Source date epoch: ${SOURCE_DATE_EPOCH:-unset}"
+            echo "Source and installed publication checks: passed"
+            echo
+            echo "Pinned Bramble release (bramble-release.json):"
+            cat bramble-release.json
+            echo
+            echo "Manifest SHA256:"
+            sha256sum io.github._0cwa.Bramble.yml
+            echo
+            echo "Pinned source URLs:"
+            grep -E '^[[:space:]]*url:[[:space:]]+' io.github._0cwa.Bramble.yml | sed 's/^[[:space:]]*//'
+            echo
+            echo "Released bundle SHA256:"
+            sha256sum "$bundle"
+          } | tee "$metadata"
+
+      - name: Upload verified bundle
+        uses: actions/upload-artifact@v7
+        with:
+          name: bramble-flatpak-${{ matrix.variant.arch }}
+          path: |
+            bramble-${{ matrix.variant.arch }}.flatpak
+            bramble-${{ matrix.variant.arch }}.flatpak.sha256
+            bramble-${{ matrix.variant.arch }}.verification.txt
+          if-no-files-found: error
+          compression-level: 0
+
+  release:
+    name: Publish GitHub release
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download verified x86_64 bundle
+        uses: actions/download-artifact@v8
+        with:
+          name: bramble-flatpak-x86_64
+          path: dist
+
+      - name: Download verified aarch64 bundle
+        uses: actions/download-artifact@v8
+        with:
+          name: bramble-flatpak-aarch64
+          path: dist
+
+      - name: Verify checksums
+        working-directory: dist
+        run: |
+          set -euo pipefail
+
+          sha256sum -c ./*.sha256
+          sha256sum ./*.flatpak > SHA256SUMS
+
+      - name: Create or update release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG_NAME: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+
+          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            gh release upload "$TAG_NAME" dist/* --clobber
+          else
+            gh release create "$TAG_NAME" dist/* --verify-tag --title "$TAG_NAME" --generate-notes
+          fi

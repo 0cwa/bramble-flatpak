@@ -1,0 +1,13 @@
+[Desktop Entry]
+Name=Bramble
+GenericName=Password Manager
+Comment=Offline-first password manager (community Flatpak)
+Exec=bramble-desktop
+Icon=io.github._0cwa.Bramble
+Terminal=false
+Type=Application
+Categories=Utility;Security;
+Keywords=password;vault;credentials;totp;security;bramble;
+StartupNotify=true
+StartupWMClass=bramble-desktop
+SingleMainWindow=true

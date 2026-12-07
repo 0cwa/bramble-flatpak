@@ -1,0 +1,89 @@
+name: CI Build Flatpak
+
+on:
+  push:
+    branches: ['main']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  flatpak:
+    name: Flatpak (${{ matrix.variant.arch }})
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51
+      options: --privileged
+      # SDK deployment updates cannot rename lower-layer overlay directories.
+      volumes:
+        - /var/lib/flatpak
+    strategy:
+      fail-fast: false
+      matrix:
+        variant:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.variant.runner }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+
+      - name: Check source and publication gates
+        run: bash tests/check-publication.sh source
+
+      - name: Build Flatpak bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          arch="${{ matrix.variant.arch }}"
+          flatpak remote-add --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+          flatpak install -y --noninteractive flathub \
+            org.gnome.Platform//51 \
+            org.gnome.Sdk//51 \
+            org.freedesktop.Sdk.Extension.rust-stable//26.08
+
+          python3 prepare.py
+
+          flatpak-builder \
+            --disable-rofiles-fuse \
+            --force-clean \
+            --install-deps-from=flathub \
+            --arch="$arch" \
+            --repo="repo-${arch}" \
+            "builddir-${arch}" \
+            io.github._0cwa.Bramble.yml
+
+          flatpak build-bundle \
+            --arch="$arch" \
+            --runtime-repo="https://flathub.org/repo/flathub.flatpakrepo" \
+            "repo-${arch}" \
+            "bramble-${arch}.flatpak" \
+            io.github._0cwa.Bramble \
+            master
+
+      - name: Check installed Flatpak bundle
+        shell: bash
+        run: bash tests/check-publication.sh installed "bramble-${{ matrix.variant.arch }}.flatpak"
+
+      - name: Create checksum
+        run: sha256sum "bramble-${{ matrix.variant.arch }}.flatpak" > "bramble-${{ matrix.variant.arch }}.flatpak.sha256"
+
+      - name: Upload Flatpak and checksum
+        uses: actions/upload-artifact@v7
+        with:
+          name: bramble-flatpak-${{ matrix.variant.arch }}
+          path: |
+            bramble-${{ matrix.variant.arch }}.flatpak
+            bramble-${{ matrix.variant.arch }}.flatpak.sha256
+          if-no-files-found: error
+          compression-level: 0

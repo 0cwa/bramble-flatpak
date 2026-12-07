@@ -1,0 +1,9 @@
+[Flatpak Repo]
+Title=Bramble Flatpak
+Url=@FLATPAK_REPO_URL@/repo/
+Homepage=https://github.com/@GITHUB_REPOSITORY@
+Comment=Unofficial community-maintained Flatpak repository for Bramble
+Description=Community-maintained Flatpak build of Bramble built from upstream source with Flatpak-managed updates.
+DefaultBranch=master
+DeploySideloadCollectionID=io.github._0cwa.Bramble.Repository
+GPGKey=@GPG_KEY@

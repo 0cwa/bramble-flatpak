@@ -1,0 +1,441 @@
+"""Unit and contract tests for Bramble Flatpak automation, workflows, and packaging."""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import importlib.util
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+import urllib.error
+import xml.etree.ElementTree as ET
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def load_module(name: str, relative_path: str):
+    spec = importlib.util.spec_from_file_location(name, ROOT / relative_path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+update_bramble = load_module("update_bramble", "scripts/update-bramble.py")
+contract = load_module("check_pages_artifact_contract", "scripts/check-pages-artifact-contract.py")
+
+
+class UpdateBrambleTests(unittest.TestCase):
+    def test_parse_desktop_version_filters_non_desktop_tags(self):
+        self.assertEqual(update_bramble.parse_desktop_version("0.25.1-desktop"), (0, 25, 1))
+        self.assertEqual(update_bramble.parse_desktop_version("1.2.10-desktop"), (1, 2, 10))
+        for tag in (
+            "1.47.2-chromium",
+            "1.44.2-firefox",
+            "0.38.1-android",
+            "v0.25.1-desktop",
+            "0.25.1",
+            "0.25.1-desktop-rc1",
+        ):
+            with self.subTest(tag=tag):
+                self.assertIsNone(update_bramble.parse_desktop_version(tag))
+
+    def test_select_latest_desktop_release_ignores_drafts_prereleases_and_sorts_semver(self):
+        releases = [
+            {"tag_name": "1.47.2-chromium", "draft": False, "prerelease": False},
+            {"tag_name": "0.99.0-desktop", "draft": True, "prerelease": False},
+            {"tag_name": "0.98.0-desktop", "draft": False, "prerelease": True},
+            {"tag_name": "0.25.2-desktop", "draft": False, "prerelease": False},
+            {"tag_name": "0.25.10-desktop", "draft": False, "prerelease": False},
+            {"tag_name": "0.25.1-desktop", "draft": False, "prerelease": False},
+        ]
+        selected = update_bramble.select_latest_desktop_release(releases)
+        self.assertEqual(selected["tag_name"], "0.25.10-desktop")
+
+        with self.assertRaises(ValueError):
+            update_bramble.select_latest_desktop_release([
+                {"tag_name": "1.47.2-chromium", "draft": False, "prerelease": False},
+                {"tag_name": "0.25.1-desktop", "draft": False, "prerelease": True},
+            ])
+
+    def test_parse_pnpm_version(self):
+        self.assertEqual(
+            update_bramble.parse_pnpm_version('{"packageManager": "pnpm@10.33.0"}'),
+            "10.33.0",
+        )
+        for bad in ("{}", '{"packageManager": "npm@10.0.0"}', '{"packageManager": "pnpm@10.33"}'):
+            with self.subTest(bad=bad):
+                with self.assertRaises(ValueError):
+                    update_bramble.parse_pnpm_version(bad)
+
+    def test_update_metainfo_xml_prepends_and_is_idempotent(self):
+        base_xml = (
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<component type="desktop-application">\n'
+            '  <id>io.github._0cwa.Bramble</id>\n'
+            '  <releases>\n'
+            '    <release version="0.25.0" date="2026-12-04"/>\n'
+            '  </releases>\n'
+            '</component>\n'
+        )
+        updated = update_bramble.update_metainfo_xml(base_xml, "0.25.1", "2026-12-05")
+        root = ET.fromstring(updated)
+        versions = [(r.get("version"), r.get("date")) for r in root.findall("./releases/release")]
+        self.assertEqual(versions, [("0.25.1", "2026-12-05"), ("0.25.0", "2026-12-04")])
+        self.assertEqual(update_bramble.update_metainfo_xml(updated, "0.25.1", "2026-12-05"), updated)
+
+    def test_update_metainfo_xml_handles_self_closing_or_missing_releases(self):
+        for body in (
+            '<component type="desktop-application">\n  <releases/>\n</component>\n',
+            '<component type="desktop-application">\n  <id>io.github._0cwa.Bramble</id>\n</component>\n',
+        ):
+            updated = update_bramble.update_metainfo_xml(body, "0.25.1", "2026-12-05")
+            root = ET.fromstring(updated)
+            versions = [r.get("version") for r in root.findall("./releases/release")]
+            self.assertEqual(versions, ["0.25.1"])
+
+    def test_update_manifest_pnpm_updates_url_and_sha256_only(self):
+        old_sha = "a" * 64
+        new_sha = "b" * 64
+        manifest = (
+            "      - type: archive\n"
+            "        url: https://nodejs.org/dist/v24.22.3/node-v24.22.3-linux-x64.tar.xz\n"
+            f"        sha256: {'c' * 64}\n"
+            "      - type: archive\n"
+            "        url: https://registry.npmjs.org/pnpm/-/pnpm-10.33.0.tgz\n"
+            f"        sha256: {old_sha}\n"
+        )
+        updated = update_bramble.update_manifest_pnpm(manifest, "10.34.0", new_sha)
+        self.assertIn("https://registry.npmjs.org/pnpm/-/pnpm-10.34.0.tgz", updated)
+        self.assertIn(f"sha256: {new_sha}", updated)
+        self.assertIn(f"sha256: {'c' * 64}", updated)
+        with self.assertRaises(ValueError):
+            update_bramble.update_manifest_pnpm(manifest + manifest, "10.34.0", new_sha)
+
+    def test_run_update_dereferences_annotated_tag_and_updates_pnpm(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            old_pnpm_sha = "a" * 64
+            new_tarball = b"synthetic pnpm 10.34.0 tarball"
+            new_pnpm_sha = hashlib.sha256(new_tarball).hexdigest()
+            new_commit = "1" * 40
+            tag_object_sha = "2" * 40
+
+            (root / "bramble-release.json").write_text(
+                json.dumps(
+                    {
+                        "upstream_repo": "bramble-sh/bramble",
+                        "version": "0.25.0",
+                        "tag": "0.25.0-desktop",
+                        "commit": "0" * 40,
+                        "release_date": "2026-12-04",
+                        "pnpm_version": "10.33.0",
+                        "pnpm_sha256": old_pnpm_sha,
+                    },
+                    indent=2,
+                ) + "\n",
+                encoding="utf-8",
+            )
+            (root / "io.github._0cwa.Bramble.metainfo.xml").write_text(
+                '<?xml version="1.0" encoding="UTF-8"?>\n'
+                '<component type="desktop-application">\n'
+                '  <id>io.github._0cwa.Bramble</id>\n'
+                '  <releases>\n'
+                '    <release version="0.25.0" date="2026-12-04"/>\n'
+                '  </releases>\n'
+                '</component>\n',
+                encoding="utf-8",
+            )
+            (root / "io.github._0cwa.Bramble.yml").write_text(
+                "      - type: archive\n"
+                "        url: https://registry.npmjs.org/pnpm/-/pnpm-10.33.0.tgz\n"
+                f"        sha256: {old_pnpm_sha}\n",
+                encoding="utf-8",
+            )
+
+            pkg_b64 = base64.b64encode(b'{"packageManager": "pnpm@10.34.0"}').decode("ascii")
+
+            def fake_json(url: str):
+                if url == "https://api.github.com/repos/bramble-sh/bramble/releases?per_page=100":
+                    return [
+                        {"tag_name": "1.47.2-chromium", "draft": False, "prerelease": False, "published_at": "2026-12-05T05:00:00Z"},
+                        {"tag_name": "0.25.1-desktop", "draft": False, "prerelease": False, "published_at": "2026-12-05T05:45:43Z"},
+                    ]
+                if url == "https://api.github.com/repos/bramble-sh/bramble/git/ref/tags/0.25.1-desktop":
+                    return {"object": {"type": "tag", "sha": tag_object_sha}}
+                if url == f"https://api.github.com/repos/bramble-sh/bramble/git/tags/{tag_object_sha}":
+                    return {"object": {"type": "commit", "sha": new_commit}}
+                if url == f"https://api.github.com/repos/bramble-sh/bramble/contents/package.json?ref={new_commit}":
+                    return {"encoding": "base64", "content": pkg_b64}
+                raise AssertionError(f"Unexpected JSON URL: {url}")
+
+            def fake_bytes(url: str) -> bytes:
+                self.assertEqual(url, "https://registry.npmjs.org/pnpm/-/pnpm-10.34.0.tgz")
+                return new_tarball
+
+            check_out = update_bramble.run_update(root, check_only=True, fetch_json=fake_json, fetch_bytes=fake_bytes)
+            self.assertEqual(check_out["changed"], "true")
+            self.assertEqual(json.loads((root / "bramble-release.json").read_text())["version"], "0.25.0")
+
+            apply_out = update_bramble.run_update(root, check_only=False, fetch_json=fake_json, fetch_bytes=fake_bytes)
+            self.assertEqual(apply_out, {
+                "version": "0.25.1",
+                "tag": "bramble-v0.25.1",
+                "upstream_tag": "0.25.1-desktop",
+                "commit": new_commit,
+                "changed": "true",
+                "release_date": "2026-12-05",
+            })
+            pin = json.loads((root / "bramble-release.json").read_text())
+            self.assertEqual(pin["version"], "0.25.1")
+            self.assertEqual(pin["commit"], new_commit)
+            self.assertEqual(pin["pnpm_version"], "10.34.0")
+            self.assertEqual(pin["pnpm_sha256"], new_pnpm_sha)
+            self.assertIn("pnpm-10.34.0.tgz", (root / "io.github._0cwa.Bramble.yml").read_text())
+            self.assertIn(new_pnpm_sha, (root / "io.github._0cwa.Bramble.yml").read_text())
+
+            noop_out = update_bramble.run_update(
+                root,
+                check_only=False,
+                fetch_json=fake_json,
+                fetch_bytes=lambda u: (_ for _ in ()).throw(AssertionError(f"Should not fetch {u} on unchanged pnpm")),
+            )
+            self.assertEqual(noop_out["changed"], "false")
+
+    def test_http_get_json_falls_back_to_gh_on_unauthenticated_rate_limit(self):
+        url = "https://api.github.com/repos/bramble-sh/bramble/releases?per_page=30"
+        rate_limit = urllib.error.HTTPError(url, 403, "rate limit exceeded", hdrs=None, fp=None)
+        fake_proc = subprocess.CompletedProcess(["gh", "api", "repos/bramble-sh/bramble/releases?per_page=30"], 0, stdout='[{"tag_name": "0.25.1-desktop"}]', stderr="")
+
+        with (
+            mock.patch.dict(os.environ, {}, clear=True),
+            mock.patch.object(update_bramble, "http_get_bytes", side_effect=rate_limit),
+            mock.patch.object(update_bramble.shutil, "which", return_value="/usr/bin/gh"),
+            mock.patch.object(update_bramble.subprocess, "run", return_value=fake_proc) as mock_run,
+        ):
+            data = update_bramble.http_get_json(url)
+            self.assertEqual(data, [{"tag_name": "0.25.1-desktop"}])
+            mock_run.assert_called_once_with(
+                ["gh", "api", "repos/bramble-sh/bramble/releases?per_page=30"],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+
+        with (
+            mock.patch.dict(os.environ, {"GITHUB_TOKEN": "present"}, clear=True),
+            mock.patch.object(update_bramble, "http_get_bytes", side_effect=rate_limit),
+            mock.patch.object(update_bramble.subprocess, "run") as mock_run,
+        ):
+            with self.assertRaises(urllib.error.HTTPError):
+                update_bramble.http_get_json(url)
+            mock_run.assert_not_called()
+
+
+class PagesArtifactContractTests(unittest.TestCase):
+    def test_real_pages_workflow_satisfies_contract(self):
+        contract.check_contract(ROOT / ".github/workflows/pages-flatpak-repo.yml")
+
+    def test_rejects_unsafe_mutations(self):
+        real_text = (ROOT / ".github/workflows/pages-flatpak-repo.yml").read_text(encoding="utf-8")
+        mutations = [
+            real_text.replace("          - arch: aarch64\n            runner: ubuntu-24.04-arm\n", ""),
+            real_text.replace("name: bramble-ostree-x86_64", "pattern: bramble-ostree-*"),
+            real_text.replace("path: inputs/bramble-ostree-aarch64", "path: inputs\n          merge-multiple: true"),
+            real_text.replace(
+                'flatpak build-sign',
+                'flatpak build-sign\n            # moved\n',
+            ).replace(
+                'test "$(ostree rev-parse --repo=site/repo "$expected_ref")" = "$validated_commit"',
+                'flatpak build-sign --early\n            test "$(ostree rev-parse --repo=site/repo "$expected_ref")" = "$validated_commit"',
+            ),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            for idx, mutated in enumerate(mutations):
+                with self.subTest(idx=idx):
+                    path = Path(tmp) / f"pages-{idx}.yml"
+                    path.write_text(mutated, encoding="utf-8")
+                    with self.assertRaises(AssertionError):
+                        contract.check_contract(path)
+
+
+class WorkflowAndTemplateContractTests(unittest.TestCase):
+    def test_flatpak_templates_contain_required_fields_and_placeholders(self):
+        repo_tpl = (ROOT / "bramble.flatpakrepo.in").read_text(encoding="utf-8")
+        ref_tpl = (ROOT / "bramble.flatpakref.in").read_text(encoding="utf-8")
+
+        for line in (
+            "[Flatpak Repo]",
+            "Title=Bramble Flatpak",
+            "Url=@FLATPAK_REPO_URL@/repo/",
+            "Homepage=https://github.com/@GITHUB_REPOSITORY@",
+            "DefaultBranch=master",
+            "DeploySideloadCollectionID=io.github._0cwa.Bramble.Repository",
+            "GPGKey=@GPG_KEY@",
+        ):
+            self.assertIn(line, repo_tpl)
+
+        for line in (
+            "[Flatpak Ref]",
+            "Title=Bramble",
+            "Name=io.github._0cwa.Bramble",
+            "Branch=master",
+            "Url=@FLATPAK_REPO_URL@/repo/",
+            "SuggestRemoteName=bramble",
+            "Homepage=https://github.com/@GITHUB_REPOSITORY@",
+            "RuntimeRepo=https://flathub.org/repo/flathub.flatpakrepo",
+            "IsRuntime=false",
+            "GPGKey=@GPG_KEY@",
+        ):
+            self.assertIn(line, ref_tpl)
+
+    def test_workflows_enforce_multiarch_and_least_privilege(self):
+        for rel in (
+            ".github/workflows/build.yml",
+            ".github/workflows/release.yml",
+            ".github/workflows/pages-flatpak-repo.yml",
+            ".github/workflows/update-bramble.yml",
+        ):
+            text = (ROOT / rel).read_text(encoding="utf-8")
+            with self.subTest(workflow=rel):
+                self.assertIn("arch: x86_64", text)
+                self.assertIn("arch: aarch64", text)
+                self.assertIn("ubuntu-24.04-arm", text)
+                self.assertIn("ghcr.io/flathub-infra/flatpak-github-actions:gnome-51", text)
+                self.assertIn("bash tests/check-publication.sh source", text)
+                self.assertIn("bash tests/check-publication.sh installed", text)
+                self.assertRegex(text, r"(?m)^permissions:\n  contents: read\s*$")
+
+        updater = (ROOT / ".github/workflows/update-bramble.yml").read_text(encoding="utf-8")
+        self.assertIn('cron: "23 * * * *"', updater)
+        self.assertIn('git push --atomic --force-with-lease="refs/heads/main:$BASE_SHA"', updater)
+        self.assertIn("release.yml", updater)
+        self.assertIn("build.yml", updater)
+        self.assertIn("pages-flatpak-repo.yml", updater)
+        # Ensure untrusted update & validate jobs never reference secrets.
+        publish_idx = updater.index("\n  publish:")
+        self.assertNotIn("secrets.", updater[:publish_idx])
+
+
+class PublicationGateTests(unittest.TestCase):
+    def test_installed_gate_rejects_missing_bundle(self):
+        result = subprocess.run(
+            ["bash", str(ROOT / "tests/check-publication.sh"), "installed", "/nonexistent/bramble.flatpak"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+        )
+        self.assertNotEqual(result.returncode, 0)
+
+
+@unittest.skipUnless((ROOT / "bramble-release.json").exists(), "waiting for packaging lane files")
+class PackagingConsistencyTests(unittest.TestCase):
+    def test_release_pin_and_metainfo_match(self):
+        pin = json.loads((ROOT / "bramble-release.json").read_text(encoding="utf-8"))
+        for key in ("upstream_repo", "version", "tag", "commit", "release_date", "pnpm_version", "pnpm_sha256"):
+            self.assertIn(key, pin)
+        self.assertRegex(pin["version"], r"^\d+\.\d+\.\d+$")
+        self.assertEqual(pin["tag"], f"{pin['version']}-desktop")
+        self.assertRegex(pin["commit"], r"^[0-9a-f]{40}$")
+        self.assertRegex(pin["pnpm_sha256"], r"^[0-9a-f]{64}$")
+
+        metainfo = ET.fromstring((ROOT / "io.github._0cwa.Bramble.metainfo.xml").read_text(encoding="utf-8"))
+        self.assertEqual(metainfo.findtext("id"), "io.github._0cwa.Bramble")
+        self.assertEqual(metainfo.findtext("project_license"), "GPL-3.0-only")
+        launchable = metainfo.find("launchable")
+        self.assertIsNotNone(launchable)
+        assert launchable is not None
+        self.assertEqual(launchable.text, "io.github._0cwa.Bramble.desktop")
+        releases = metainfo.findall("./releases/release")
+        self.assertTrue(releases)
+        self.assertEqual(releases[0].get("version"), pin["version"])
+        urls = [u.text or "" for u in metainfo.findall("url")]
+        self.assertTrue(any("github.com/0cwa/bramble-flatpak/issues" in u for u in urls), urls)
+
+    def test_desktop_entry_and_icons(self):
+        desktop = (ROOT / "io.github._0cwa.Bramble.desktop").read_text(encoding="utf-8")
+        for expected in (
+            "Name=Bramble",
+            "Exec=bramble-desktop",
+            "Icon=io.github._0cwa.Bramble",
+            "Type=Application",
+        ):
+            self.assertIn(expected, desktop)
+
+        for size in (32, 64, 128, 256, 512):
+            icon = ROOT / f"icons/hicolor/{size}x{size}/apps/io.github._0cwa.Bramble.png"
+            self.assertTrue(icon.is_file(), f"Missing icon: {icon}")
+            data = icon.read_bytes()
+            self.assertEqual(data[:8], b"\x89PNG\r\n\x1a\n")
+            width, height = struct.unpack(">II", data[16:24])
+            self.assertEqual((width, height), (size, size))
+
+    def test_manifest_sandbox_and_pinned_urls(self):
+        manifest = (ROOT / "io.github._0cwa.Bramble.yml").read_text(encoding="utf-8")
+        self.assertIn("app-id: io.github._0cwa.Bramble", manifest)
+        self.assertIn("runtime: org.gnome.Platform", manifest)
+        self.assertIn("runtime-version: '51'", manifest)
+        for forbidden in ("--share=network", "--filesystem=home", "--filesystem=host"):
+            self.assertNotIn(forbidden, manifest)
+        urls = re.findall(r"^[ \t]*url:[ \t]*(\S+)[ \t]*$", manifest, re.MULTILINE)
+        self.assertTrue(urls)
+        for url in urls:
+            self.assertTrue(url.startswith("https://"), url)
+            self.assertNotRegex(url, r"(?:^|/)(?:latest(?:/download)?|download/latest)(?:/|$)")
+
+    def test_patches_apply_on_synthetic_source(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "bramble"
+            (src / "clients/desktop/src-tauri/src").mkdir(parents=True)
+            (src / "clients/desktop/src-tauri/capabilities").mkdir(parents=True)
+            (src / "clients/desktop/src-tauri/Cargo.toml").write_text(
+                '[package]\nname = "bramble-desktop"\n\n'
+                '[features]\ndefault = ["proxy-bin"]\n\n'
+                '[dependencies]\n'
+                'tauri-plugin-updater = "2.14.1"\n'
+                'sigsum = "0.4.0"\n'
+                'tauri-plugin-process = "2.3.1"\n'
+                'tauri-plugin-autostart = "2.5.1"\n',
+                encoding="utf-8",
+            )
+            (src / "clients/desktop/src-tauri/tauri.conf.json").write_text(
+                '{\n  "identifier": "app.bramble.desktop"\n}\n',
+                encoding="utf-8",
+            )
+            (src / "clients/desktop/src-tauri/capabilities/default.json").write_text(
+                '{\n  "permissions": [\n\t\t"updater:allow-check",\n\t\t"process:allow-restart",\n\t\t"core:default"\n  ]\n}\n',
+                encoding="utf-8",
+            )
+            (src / "clients/desktop/src-tauri/src/lib.rs").write_text(
+                'mod autostart;\n'
+                '#[cfg(desktop)]\nmod update_log;\n#[cfg(desktop)]\nmod updates;\n'
+                'fn f() {\n'
+                '    !cfg!(target_os = "linux") || std::env::var_os("APPIMAGE").is_some();\n'
+                '#[cfg(not(target_os = "macos"))]\n    let builder = builder.plugin(autostart::plugin());\n'
+                'if autostart::launched_hidden() {}\n'
+                '            #[cfg(desktop)]\n            {\n                app.handle()\n                    .plugin(tauri_plugin_updater::Builder::new().build())?;\n            }\n'
+                '            manifest::refresh();\n'
+                '#[cfg(any(target_os = "linux", target_os = "macos"))]\n            autostart::refresh(app.handle());\n'
+                '            #[cfg(desktop)]\n            updates::updates_install,\n'
+                '}\n',
+                encoding="utf-8",
+            )
+            subprocess.run([sys.executable, str(ROOT / "patches/apply.py"), str(src)], check=True)
+            self.assertIn(
+                '"identifier": "io.github._0cwa.Bramble"',
+                (src / "clients/desktop/src-tauri/tauri.conf.json").read_text(encoding="utf-8"),
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()

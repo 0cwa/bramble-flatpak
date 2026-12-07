@@ -1,0 +1,101 @@
+name: Validate Pages artifact handoff (unsigned)
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/pages-flatpak-repo.yml
+      - .github/workflows/pages-artifact-handoff-test.yml
+      - scripts/check-pages-artifact-contract.py
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/pages-flatpak-repo.yml
+      - .github/workflows/pages-artifact-handoff-test.yml
+      - scripts/check-pages-artifact-contract.py
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  artifact-handoff:
+    name: Round-trip unsigned multi-arch artifacts
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Create unsigned fixtures (no Flatpak build or signing)
+        shell: bash
+        run: |
+          set -euo pipefail
+          for arch in x86_64 aarch64; do
+            mkdir -p "repo-${arch}"
+            printf '[core]\nmode=archive-z2\n' > "repo-${arch}/config"
+            tar -czf "bramble-ostree-${arch}.tar.gz" -C "repo-${arch}" .
+            printf '%s\n' "app/io.github._0cwa.Bramble/${arch}/master" > "bramble-ref-${arch}.txt"
+            printf '%s\n' '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef' > "bramble-commit-${arch}.txt"
+          done
+
+      - name: Upload x86_64 fixture with production artifact identity
+        uses: actions/upload-artifact@v7
+        with:
+          name: bramble-ostree-x86_64
+          path: |
+            bramble-ostree-x86_64.tar.gz
+            bramble-ref-x86_64.txt
+            bramble-commit-x86_64.txt
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+      - name: Upload aarch64 fixture with production artifact identity
+        uses: actions/upload-artifact@v7
+        with:
+          name: bramble-ostree-aarch64
+          path: |
+            bramble-ostree-aarch64.tar.gz
+            bramble-ref-aarch64.txt
+            bramble-commit-aarch64.txt
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+      - name: Download x86_64 fixture with production destination
+        uses: actions/download-artifact@v8
+        with:
+          name: bramble-ostree-x86_64
+          path: inputs/bramble-ostree-x86_64
+
+      - name: Download aarch64 fixture with production destination
+        uses: actions/download-artifact@v8
+        with:
+          name: bramble-ostree-aarch64
+          path: inputs/bramble-ostree-aarch64
+
+      - name: Assert signing job's expected artifact layout
+        shell: bash
+        run: |
+          set -euo pipefail
+          for arch in x86_64 aarch64; do
+            artifact_dir="inputs/bramble-ostree-${arch}"
+            archive="$artifact_dir/bramble-ostree-${arch}.tar.gz"
+            ref_file="$artifact_dir/bramble-ref-${arch}.txt"
+            commit_file="$artifact_dir/bramble-commit-${arch}.txt"
+            expected_ref="app/io.github._0cwa.Bramble/${arch}/master"
+
+            test -s "$archive"
+            test -s "$ref_file"
+            test "$(<"$ref_file")" = "$expected_ref"
+            test "$(<"$commit_file")" = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+            [[ "$(<"$commit_file")" =~ ^[a-f0-9]{64}$ ]]
+            test ! -e "inputs/bramble-ostree-${arch}.tar.gz"
+            test ! -e "inputs/bramble-ref-${arch}.txt"
+
+            mkdir -p "extracted-${arch}"
+            tar -xzf "$archive" -C "extracted-${arch}"
+            test -f "extracted-${arch}/config"
+          done
+
+      - name: Check production artifact contract
+        if: always()
+        run: python3 scripts/check-pages-artifact-contract.py

@@ -1,4 +1,4 @@
-app-id: io.github._0cwa.BrambleDev
+app-id: io.github._0cwa.Bramble
 runtime: org.gnome.Platform
 runtime-version: '51'
 sdk: org.gnome.Sdk
@@ -12,7 +12,7 @@ finish-args:
   - --device=dri
   - --talk-name=org.kde.StatusNotifierWatcher
 cleanup:
-  - /libexec/flatpak-build-tools/intltool
+  - /libexec/flatpak-build-tools
   - /include
   - /lib/pkgconfig
   - /lib/*.la
@@ -30,26 +30,35 @@ modules:
     buildsystem: simple
     sources:
       - type: archive
-        path: tarballs/node-v24.22.3-linux-x64.tar.xz
+        only-arches:
+          - x86_64
+        url: https://nodejs.org/dist/v24.22.3/node-v24.22.3-linux-x64.tar.xz
         sha256: 4f2b175a6d53a5c617a80dba2676238a0688cef28c6da4eba35c7d844e66fcfb
+        dest: node
       - type: archive
-        path: tarballs/pnpm-10.33.0.tgz
+        only-arches:
+          - aarch64
+        url: https://nodejs.org/dist/v24.22.3/node-v24.22.3-linux-arm64.tar.xz
+        sha256: 6e51a2ada00f0011cc266f65d98922b403d7ad88f809ca2aa615a5fe1ce6e86c
+        dest: node
+      - type: archive
+        url: https://registry.npmjs.org/pnpm/-/pnpm-10.33.0.tgz
         sha256: bfcc1bcbad279b13a516c446a75b3c58b6904b45d57a1951411015e50b751a80
+        dest: pnpm
     build-commands:
-      - install -Dm755 bin/node /app/lib/bramble-build-tools/bin/node
-      - install -d /app/lib/bramble-build-tools/pnpm/bin
-      - install -Dm644 bin/pnpm.cjs /app/lib/bramble-build-tools/pnpm/bin/pnpm.cjs
-      - cp -a dist /app/lib/bramble-build-tools/pnpm/dist
-      - install -d /app/lib/bramble-build-tools/bin
-      - printf '#!/bin/sh\nexec /app/lib/bramble-build-tools/bin/node /app/lib/bramble-build-tools/pnpm/bin/pnpm.cjs "$@"\n' > /app/lib/bramble-build-tools/bin/pnpm
-      - chmod 755 /app/lib/bramble-build-tools/bin/pnpm
+      - install -Dm755 node/bin/node /app/libexec/flatpak-build-tools/node/bin/node
+      - install -d /app/libexec/flatpak-build-tools/node/pnpm/bin
+      - install -Dm644 pnpm/bin/pnpm.cjs /app/libexec/flatpak-build-tools/node/pnpm/bin/pnpm.cjs
+      - cp -a pnpm/dist /app/libexec/flatpak-build-tools/node/pnpm/dist
+      - printf '#!/bin/sh\nexec /app/libexec/flatpak-build-tools/node/bin/node /app/libexec/flatpak-build-tools/node/pnpm/bin/pnpm.cjs "$@"\n' > /app/libexec/flatpak-build-tools/node/bin/pnpm
+      - chmod 755 /app/libexec/flatpak-build-tools/node/bin/pnpm
   - name: intltool
     buildsystem: autotools
     config-opts:
       - --prefix=/app/libexec/flatpak-build-tools/intltool
     sources:
       - type: archive
-        path: tarballs/intltool-0.51.0.tar.gz
+        url: https://launchpad.net/intltool/trunk/0.51.0/+download/intltool-0.51.0.tar.gz
         sha256: 67c74d94196b153b774ab9f89b2fa6c6ba79352407037c8c14d5aeb334e959cd
   - name: libdbusmenu
     buildsystem: simple
@@ -60,9 +69,10 @@ modules:
         LD_LIBRARY_PATH: /app/lib
     sources:
       - type: archive
-        path: tarballs/libdbusmenu-16.04.0.tar.gz
+        url: https://launchpad.net/libdbusmenu/16.04/16.04.0/+download/libdbusmenu-16.04.0.tar.gz
         sha256: b9cc4a2acd74509435892823607d966d424bd9ad5d0b00938f27240a1bfa878a
     build-commands:
+      - for d in /usr/share/automake-*; do if [ -f "$d/config.guess" ]; then cp -f "$d/config.guess" "$d/config.sub" .; fi; done
       - sed -i 's/-Werror / /g' libdbusmenu-*/Makefile.am libdbusmenu-*/Makefile.in
       - ./configure --prefix=/app --disable-static --disable-nls --disable-dumper --disable-vala --enable-introspection=no
       - make -j${FLATPAK_BUILDER_N_JOBS}
@@ -81,7 +91,7 @@ modules:
       - -DENABLE_TESTS=OFF
     sources:
       - type: archive
-        path: tarballs/ayatana-ido-0.10.4.tar.gz
+        url: https://github.com/AyatanaIndicators/ayatana-ido/archive/refs/tags/0.10.4.tar.gz
         sha256: bd59abd5f1314e411d0d55ce3643e91cef633271f58126be529de5fb71c5ab38
   - name: libayatana-indicator
     buildsystem: cmake-ninja
@@ -97,7 +107,7 @@ modules:
       - -DENABLE_TESTS=OFF
     sources:
       - type: archive
-        path: tarballs/libayatana-indicator-0.9.5.tar.gz
+        url: https://github.com/AyatanaIndicators/libayatana-indicator/archive/refs/tags/0.9.5.tar.gz
         sha256: 73d71c908b803f12e4a5ecd8392511b58afbdd0c82ad7909611a17bb7847c5c8
   - name: libayatana-appindicator
     buildsystem: cmake-ninja
@@ -117,12 +127,12 @@ modules:
       - -DENABLE_BINDINGS_VALA=OFF
     sources:
       - type: archive
-        path: tarballs/libayatana-appindicator-0.6.1.tar.gz
+        url: https://github.com/AyatanaIndicators/libayatana-appindicator/archive/refs/tags/0.6.1.tar.gz
         sha256: 56c0b938ffaa3e17b10c38d3e54c16d316f41f0da61949eda028adbf19ee767f
   - name: bramble
     buildsystem: simple
     build-options:
-      append-path: /usr/lib/sdk/rust-stable/bin:/app/lib/bramble-build-tools/bin
+      append-path: /usr/lib/sdk/rust-stable/bin:/app/libexec/flatpak-build-tools/node/bin
       env:
         CARGO_HOME: /run/build/bramble/cargo-home
         CARGO_NET_OFFLINE: 'true'
@@ -138,13 +148,24 @@ modules:
       - type: dir
         path: pnpm-store
         dest: pnpm-store
+      - type: file
+        path: io.github._0cwa.Bramble.desktop
+      - type: file
+        path: io.github._0cwa.Bramble.metainfo.xml
+      - type: dir
+        path: icons
+        dest: packaging-icons
     build-commands:
-      - install -d /app/bin /app/share/applications /app/share/icons/hicolor/128x128/apps /app/share/metainfo
+      - install -d /app/bin /app/share/applications /app/share/metainfo
       - cd source && pnpm --store-dir ../pnpm-store install --offline --frozen-lockfile
       - cd source && pnpm --filter @vault/platform-desktop run build
       - cd source && cargo build --release --locked --offline --no-default-features --features flatpak --bin bramble-desktop --manifest-path clients/desktop/src-tauri/Cargo.toml
       - install -Dm755 source/clients/desktop/src-tauri/target/release/bramble-desktop /app/bin/bramble-desktop
-      - install -Dm644 source/clients/desktop/src-tauri/icons/128x128.png /app/share/icons/hicolor/128x128/apps/io.github._0cwa.BrambleDev.png
-      - install -Dm644 source/packaging/flatpak/io.github._0cwa.BrambleDev.desktop /app/share/applications/io.github._0cwa.BrambleDev.desktop
-      - install -Dm644 source/packaging/flatpak/io.github._0cwa.BrambleDev.metainfo.xml /app/share/metainfo/io.github._0cwa.BrambleDev.metainfo.xml
-      - rm -rf /app/lib/bramble-build-tools source/node_modules source/clients/desktop/node_modules source/packages/core/node_modules source/clients/desktop/dist source/clients/desktop/src-tauri/target
+      - install -Dm644 packaging-icons/hicolor/32x32/apps/io.github._0cwa.Bramble.png /app/share/icons/hicolor/32x32/apps/io.github._0cwa.Bramble.png
+      - install -Dm644 packaging-icons/hicolor/64x64/apps/io.github._0cwa.Bramble.png /app/share/icons/hicolor/64x64/apps/io.github._0cwa.Bramble.png
+      - install -Dm644 packaging-icons/hicolor/128x128/apps/io.github._0cwa.Bramble.png /app/share/icons/hicolor/128x128/apps/io.github._0cwa.Bramble.png
+      - install -Dm644 packaging-icons/hicolor/256x256/apps/io.github._0cwa.Bramble.png /app/share/icons/hicolor/256x256/apps/io.github._0cwa.Bramble.png
+      - install -Dm644 packaging-icons/hicolor/512x512/apps/io.github._0cwa.Bramble.png /app/share/icons/hicolor/512x512/apps/io.github._0cwa.Bramble.png
+      - install -Dm644 io.github._0cwa.Bramble.desktop /app/share/applications/io.github._0cwa.Bramble.desktop
+      - install -Dm644 io.github._0cwa.Bramble.metainfo.xml /app/share/metainfo/io.github._0cwa.Bramble.metainfo.xml
+      - rm -rf source/node_modules source/clients/desktop/node_modules source/packages/core/node_modules source/clients/desktop/dist source/clients/desktop/src-tauri/target
