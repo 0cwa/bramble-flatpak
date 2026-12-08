@@ -387,6 +387,10 @@ class PackagingConsistencyTests(unittest.TestCase):
         self.assertIn("runtime-version: '51'", manifest)
         for forbidden in ("--share=network", "--filesystem=home", "--filesystem=host"):
             self.assertNotIn(forbidden, manifest)
+        self.assertRegex(
+            manifest,
+            r"(?m)^[ \t]*-[ \t]+--talk-name=org\.freedesktop\.secrets[ \t]*$",
+        )
         urls = re.findall(r"^[ \t]*url:[ \t]*(\S+)[ \t]*$", manifest, re.MULTILINE)
         self.assertTrue(urls)
         for url in urls:

@@ -16,7 +16,7 @@
 The Flatpak builds Bramble's desktop client from the pinned upstream commit in `bramble-release.json`, with downstream adaptations in `patches/apply.py`:
 
 - **Flatpak-managed updates:** Bramble's built-in self-updater (`tauri-plugin-updater` / `sigsum`) and login autostart (`tauri-plugin-autostart`) are compiled out via the `flatpak` Cargo feature so Flatpak manages application updates cleanly.
-- **Offline-by-default vault sandbox:** The manifest (`io.github._0cwa.Bramble.yml`) omits `--share=network`, `--filesystem=home`, and `--filesystem=host`. Bramble runs with Wayland (`fallback-x11`), DRI, IPC, status notifier integration, and app-private storage under `~/.var/app/io.github._0cwa.Bramble`.
+- **Offline-by-default vault sandbox:** The manifest (`io.github._0cwa.Bramble.yml`) omits `--share=network`, `--filesystem=home`, and `--filesystem=host`. Bramble runs with Wayland (`fallback-x11`), DRI, IPC, Secret Service credential store access (`org.freedesktop.secrets`), status notifier integration, and app-private storage under `~/.var/app/io.github._0cwa.Bramble`.
 - **Optional network access:** If you explicitly want network features inside Bramble, grant network access per user and restart the app:
 
   ```bash
