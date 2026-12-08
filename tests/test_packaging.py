@@ -385,12 +385,18 @@ class PackagingConsistencyTests(unittest.TestCase):
         self.assertIn("app-id: io.github._0cwa.Bramble", manifest)
         self.assertIn("runtime: org.gnome.Platform", manifest)
         self.assertIn("runtime-version: '51'", manifest)
-        for forbidden in ("--share=network", "--filesystem=home", "--filesystem=host"):
+        for forbidden in ("--filesystem=home", "--filesystem=host", "--filesystem=host-os", "--filesystem=host-etc"):
             self.assertNotIn(forbidden, manifest)
-        self.assertRegex(
-            manifest,
+        for required in (
+            r"(?m)^[ \t]*-[ \t]+--share=network[ \t]*$",
             r"(?m)^[ \t]*-[ \t]+--talk-name=org\.freedesktop\.secrets[ \t]*$",
-        )
+            r"(?m)^[ \t]*-[ \t]+--filesystem=~/\.mozilla/native-messaging-hosts:create[ \t]*$",
+            r"(?m)^[ \t]*-[ \t]+--filesystem=xdg-config/google-chrome/NativeMessagingHosts[ \t]*$",
+            r"(?m)^[ \t]*-[ \t]+--filesystem=xdg-config/chromium/NativeMessagingHosts[ \t]*$",
+            r"(?m)^[ \t]*-[ \t]+--filesystem=xdg-config/trivalent/NativeMessagingHosts[ \t]*$",
+        ):
+            self.assertRegex(manifest, required)
+        self.assertNotRegex(manifest, r"--filesystem=xdg-config/\S+/NativeMessagingHosts:create\b")
         urls = re.findall(r"^[ \t]*url:[ \t]*(\S+)[ \t]*$", manifest, re.MULTILINE)
         self.assertTrue(urls)
         for url in urls:
@@ -434,11 +440,59 @@ class PackagingConsistencyTests(unittest.TestCase):
                 '}\n',
                 encoding="utf-8",
             )
+            (src / "clients/desktop/src-tauri/src/socket_addr.rs").write_text(
+                'pub const APP_IDENTIFIER: &str = "app.bramble.desktop";\n'
+                'fn data_dir_from(base: std::path::PathBuf) -> Option<std::path::PathBuf> {\n'
+                '        Some(base.join(APP_IDENTIFIER))\n'
+                '}\n',
+                encoding="utf-8",
+            )
+            (src / "clients/desktop/src-tauri/src/manifest.rs").write_text(
+                'const BROWSERS: &[(&str, &str)] = &[\n'
+                '    ("Opera", "opera"),\n'
+                '];\n'
+                'fn browser_root() {\n'
+                '    let xdg = std::env::var_os("XDG_CONFIG_HOME");\n'
+                '}\n'
+                'fn proxy_path() {\n'
+                '        // Set by the AppImage runtime to the image\'s own path, and by nothing else.\n'
+                '        if std::env::var_os("APPIMAGE").is_some() {\n'
+                '            return durable_copy(&beside);\n'
+                '        }\n'
+                '}\n'
+                '#[cfg(target_os = "linux")]\n'
+                'fn durable_copy(mounted: &Path) -> Option<PathBuf> {\n'
+                '    copy_into(&crate::socket_addr::app_data_dir()?, mounted)\n'
+                '}\n'
+                'fn firefox_present(home: &Path, config: &Path) -> bool {\n'
+                '    FIREFOX_FAMILY.iter().any(|dir| home.join(dir).is_dir())\n'
+                '        || config.join("mozilla/firefox").is_dir()\n'
+                '}\n',
+                encoding="utf-8",
+            )
             subprocess.run([sys.executable, str(ROOT / "patches/apply.py"), str(src)], check=True)
             self.assertIn(
                 '"identifier": "io.github._0cwa.Bramble"',
                 (src / "clients/desktop/src-tauri/tauri.conf.json").read_text(encoding="utf-8"),
             )
+            self.assertIn(
+                'flatpak = ["proxy-bin", "tauri/custom-protocol"]',
+                (src / "clients/desktop/src-tauri/Cargo.toml").read_text(encoding="utf-8"),
+            )
+            self.assertIn(
+                "manifest::refresh();",
+                (src / "clients/desktop/src-tauri/src/lib.rs").read_text(encoding="utf-8"),
+            )
+            self.assertIn(
+                '"io.github._0cwa.Bramble"',
+                (src / "clients/desktop/src-tauri/src/socket_addr.rs").read_text(encoding="utf-8"),
+            )
+            manifest_rs = (src / "clients/desktop/src-tauri/src/manifest.rs").read_text(encoding="utf-8")
+            self.assertIn("flatpak_proxy_wrapper()", manifest_rs)
+            self.assertIn("exec flatpak run --command=bramble-proxy io.github._0cwa.Bramble", manifest_rs)
+            self.assertIn('("Trivalent", "trivalent")', manifest_rs)
+            self.assertIn('let xdg = if cfg!(feature = "flatpak") {', manifest_rs)
+            self.assertIn('cfg!(feature = "flatpak") && home.join(FIREFOX_HOSTS).is_dir()', manifest_rs)
 
 
 if __name__ == "__main__":

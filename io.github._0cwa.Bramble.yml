@@ -7,11 +7,23 @@ sdk-extensions:
 command: bramble-desktop
 finish-args:
   - --share=ipc
+  - --share=network
   - --socket=wayland
   - --socket=fallback-x11
   - --device=dri
   - --talk-name=org.freedesktop.secrets
   - --talk-name=org.kde.StatusNotifierWatcher
+  - --filesystem=~/.mozilla/native-messaging-hosts:create
+  - --filesystem=xdg-config/google-chrome/NativeMessagingHosts
+  - --filesystem=xdg-config/google-chrome-beta/NativeMessagingHosts
+  - --filesystem=xdg-config/google-chrome-unstable/NativeMessagingHosts
+  - --filesystem=xdg-config/chromium/NativeMessagingHosts
+  - --filesystem=xdg-config/BraveSoftware/Brave-Browser/NativeMessagingHosts
+  - --filesystem=xdg-config/BraveSoftware/Brave-Browser-Beta/NativeMessagingHosts
+  - --filesystem=xdg-config/microsoft-edge/NativeMessagingHosts
+  - --filesystem=xdg-config/vivaldi/NativeMessagingHosts
+  - --filesystem=xdg-config/opera/NativeMessagingHosts
+  - --filesystem=xdg-config/trivalent/NativeMessagingHosts
 cleanup:
   - /libexec/flatpak-build-tools
   - /include
@@ -160,8 +172,9 @@ modules:
       - install -d /app/bin /app/share/applications /app/share/metainfo
       - cd source && pnpm --store-dir ../pnpm-store install --offline --frozen-lockfile
       - cd source && pnpm --filter @vault/platform-desktop run build
-      - cd source && cargo build --release --locked --offline --no-default-features --features flatpak --bin bramble-desktop --manifest-path clients/desktop/src-tauri/Cargo.toml
+      - cd source && cargo build --release --locked --offline --no-default-features --features flatpak --bin bramble-desktop --bin bramble-proxy --manifest-path clients/desktop/src-tauri/Cargo.toml
       - install -Dm755 source/clients/desktop/src-tauri/target/release/bramble-desktop /app/bin/bramble-desktop
+      - install -Dm755 source/clients/desktop/src-tauri/target/release/bramble-proxy /app/bin/bramble-proxy
       - install -Dm644 packaging-icons/hicolor/32x32/apps/io.github._0cwa.Bramble.png /app/share/icons/hicolor/32x32/apps/io.github._0cwa.Bramble.png
       - install -Dm644 packaging-icons/hicolor/64x64/apps/io.github._0cwa.Bramble.png /app/share/icons/hicolor/64x64/apps/io.github._0cwa.Bramble.png
       - install -Dm644 packaging-icons/hicolor/128x128/apps/io.github._0cwa.Bramble.png /app/share/icons/hicolor/128x128/apps/io.github._0cwa.Bramble.png

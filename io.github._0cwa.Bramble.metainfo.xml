@@ -13,7 +13,7 @@
       Bramble is an offline-first password manager with locally encrypted vaults. There is no account and no central server holding your passwords or vault data.
     </p>
     <p>
-      This is an unofficial community-maintained Flatpak build packaged under the application ID io.github._0cwa.Bramble. Updates are managed through Flatpak, and the sandbox runs offline without network access by default.
+      This is an unofficial community-maintained Flatpak build packaged under the application ID io.github._0cwa.Bramble. Updates are managed through Flatpak, with scoped permissions for multi-device sync, Secret Service credential storage, and browser extension pairing (and no broad home or host filesystem access).
     </p>
     <p>
       Please report Flatpak packaging issues to the 0cwa/bramble-flatpak repository rather than upstream Bramble.
