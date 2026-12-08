@@ -470,6 +470,13 @@ class PackagingConsistencyTests(unittest.TestCase):
                 '}\n',
                 encoding="utf-8",
             )
+            (src / "clients/desktop/src-tauri/src/lifetime.rs").write_text(
+                'pub fn install_tray(app: &AppHandle) -> tauri::Result<()> {\n'
+                '    builder.build(app)?;\n'
+                '    Ok(())\n'
+                '}\n',
+                encoding="utf-8",
+            )
             subprocess.run([sys.executable, str(ROOT / "patches/apply.py"), str(src)], check=True)
             self.assertIn(
                 '"identifier": "io.github._0cwa.Bramble"',
@@ -493,6 +500,10 @@ class PackagingConsistencyTests(unittest.TestCase):
             self.assertIn('("Trivalent", "trivalent")', manifest_rs)
             self.assertIn('let xdg = if cfg!(feature = "flatpak") {', manifest_rs)
             self.assertIn('cfg!(feature = "flatpak") && home.join(FIREFOX_HOSTS).is_dir()', manifest_rs)
+            patched_lifetime = (src / "clients/desktop/src-tauri/src/lifetime.rs").read_text(encoding="utf-8")
+            self.assertIn("builder = builder.temp_dir_path(dir);", patched_lifetime)
+            self.assertIn("fn flatpak_tray_icon_dir(app: &AppHandle)", patched_lifetime)
+            self.assertIn('std::env::var_os("FLATPAK_ID")', patched_lifetime)
 
 
 if __name__ == "__main__":

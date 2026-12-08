@@ -58,6 +58,7 @@ def apply(root: Path, *, app_id: str = APP_ID) -> None:
 	lib = root / "clients/desktop/src-tauri/src/lib.rs"
 	manifest = root / "clients/desktop/src-tauri/src/manifest.rs"
 	socket_addr = root / "clients/desktop/src-tauri/src/socket_addr.rs"
+	lifetime = root / "clients/desktop/src-tauri/src/lifetime.rs"
 	tauri = root / "clients/desktop/src-tauri/tauri.conf.json"
 	capabilities = root / "clients/desktop/src-tauri/capabilities/default.json"
 
@@ -212,6 +213,38 @@ def apply(root: Path, *, app_id: str = APP_ID) -> None:
 		capabilities,
 		'\t\t"updater:allow-check",\n\t\t"process:allow-restart",\n',
 		"",
+	)
+	replace_once(
+		lifetime,
+		"    builder.build(app)?;\n    Ok(())\n}",
+		'    #[cfg(feature = "flatpak")]\n'
+		"    if let Some(dir) = flatpak_tray_icon_dir(app) {\n"
+		"        builder = builder.temp_dir_path(dir);\n"
+		"    }\n\n"
+		"    builder.build(app)?;\n"
+		"    Ok(())\n"
+		"}\n\n"
+		'#[cfg(feature = "flatpak")]\n'
+		"fn flatpak_tray_icon_dir(app: &AppHandle) -> Option<std::path::PathBuf> {\n"
+		"    let dir = match (\n"
+		'        std::env::var_os("XDG_RUNTIME_DIR"),\n'
+		'        std::env::var_os("FLATPAK_ID"),\n'
+		"    ) {\n"
+		"        (Some(runtime_dir), Some(app_id)) if !runtime_dir.is_empty() && !app_id.is_empty() => {\n"
+		"            let app_runtime_dir = std::path::PathBuf::from(runtime_dir)\n"
+		'                .join("app")\n'
+		"                .join(app_id);\n"
+		"            if app_runtime_dir.is_dir() {\n"
+		'                app_runtime_dir.join("tray-icon")\n'
+		"            } else {\n"
+		'                app.path().app_cache_dir().ok()?.join("tray-icon")\n'
+		"            }\n"
+		"        }\n"
+		'        _ => app.path().app_cache_dir().ok()?.join("tray-icon"),\n'
+		"    };\n"
+		"    std::fs::create_dir_all(&dir).ok()?;\n"
+		"    Some(dir)\n"
+		"}",
 	)
 
 
