@@ -51,9 +51,13 @@ def make_cargo_dep_optional(path: Path, dep_name: str) -> None:
 
 def apply(root: Path, *, app_id: str = APP_ID) -> None:
 	"""Apply Flatpak build adaptations to an extracted Bramble source tree."""
+	if not re.fullmatch(r"[A-Za-z0-9_.-]+", app_id):
+		raise SystemExit(f"invalid Flatpak app_id: {app_id!r}")
 	root = root.resolve()
 	cargo = root / "clients/desktop/src-tauri/Cargo.toml"
 	lib = root / "clients/desktop/src-tauri/src/lib.rs"
+	manifest = root / "clients/desktop/src-tauri/src/manifest.rs"
+	socket_addr = root / "clients/desktop/src-tauri/src/socket_addr.rs"
 	tauri = root / "clients/desktop/src-tauri/tauri.conf.json"
 	capabilities = root / "clients/desktop/src-tauri/capabilities/default.json"
 
@@ -63,7 +67,7 @@ def apply(root: Path, *, app_id: str = APP_ID) -> None:
 		'[features]\n'
 		'default = ["proxy-bin", "autostart", "self-updater"]\n'
 		'autostart = ["dep:tauri-plugin-autostart"]\n'
-		'flatpak = ["tauri/custom-protocol"]\n'
+		'flatpak = ["proxy-bin", "tauri/custom-protocol"]\n'
 		'self-updater = ["dep:sigsum", "dep:tauri-plugin-process", "dep:tauri-plugin-updater"]\n',
 	)
 	for dep_name in OPTIONAL_CARGO_DEPS:
@@ -123,11 +127,76 @@ def apply(root: Path, *, app_id: str = APP_ID) -> None:
 		"            #[cfg(desktop)]\n            {\n                app.handle()\n                    .plugin(tauri_plugin_updater::Builder::new().build())?;",
 		'            #[cfg(all(desktop, not(feature = "flatpak")))]\n            {\n                app.handle()\n                    .plugin(tauri_plugin_updater::Builder::new().build())?;',
 	)
-	replace_regex_once(
-		lib,
-		r"(?:^[ \t]*//[^\n]*\r?\n)*^[ \t]*manifest::refresh\(\);\r?\n",
-		"",
-		flags=re.MULTILINE,
+	replace_once(
+		socket_addr,
+		"        Some(base.join(APP_IDENTIFIER))",
+		f'        let dir_name = if cfg!(feature = "flatpak") {{\n'
+		f'            "{app_id}"\n'
+		f'        }} else {{\n'
+		f'            APP_IDENTIFIER\n'
+		f'        }};\n'
+		f'        Some(base.join(dir_name))',
+	)
+	replace_once(
+		manifest,
+		'    ("Opera", "opera"),\n];',
+		'    ("Opera", "opera"),\n    ("Trivalent", "trivalent"),\n];',
+	)
+	replace_once(
+		manifest,
+		'    let xdg = std::env::var_os("XDG_CONFIG_HOME");',
+		'    let xdg = if cfg!(feature = "flatpak") {\n'
+		'        None\n'
+		'    } else {\n'
+		'        std::env::var_os("XDG_CONFIG_HOME")\n'
+		'    };',
+	)
+	replace_once(
+		manifest,
+		'        // Set by the AppImage runtime to the image\'s own path, and by nothing else.\n'
+		'        if std::env::var_os("APPIMAGE").is_some() {\n'
+		'            return durable_copy(&beside);\n'
+		'        }',
+		'        if cfg!(feature = "flatpak") {\n'
+		'            return flatpak_proxy_wrapper();\n'
+		'        }\n'
+		'        // Set by the AppImage runtime to the image\'s own path, and by nothing else.\n'
+		'        if std::env::var_os("APPIMAGE").is_some() {\n'
+		'            return durable_copy(&beside);\n'
+		'        }',
+	)
+	replace_once(
+		manifest,
+		'#[cfg(target_os = "linux")]\n'
+		'fn durable_copy(mounted: &Path) -> Option<PathBuf> {\n'
+		'    copy_into(&crate::socket_addr::app_data_dir()?, mounted)\n'
+		'}',
+		'#[cfg(target_os = "linux")]\n'
+		'fn durable_copy(mounted: &Path) -> Option<PathBuf> {\n'
+		'    copy_into(&crate::socket_addr::app_data_dir()?, mounted)\n'
+		'}\n\n'
+		'/// Write a host-side launcher script that invokes the bundled `bramble-proxy` inside Flatpak.\n'
+		'#[cfg(target_os = "linux")]\n'
+		'fn flatpak_proxy_wrapper() -> Option<PathBuf> {\n'
+		'    use std::os::unix::fs::PermissionsExt;\n'
+		'    let dir = crate::socket_addr::app_data_dir()?;\n'
+		'    fs::create_dir_all(&dir).ok()?;\n'
+		'    let dest = dir.join("bramble-proxy-host");\n'
+		'    let tmp = dest.with_extension("tmp");\n'
+		f'    let script = "#!/bin/sh\\nexec flatpak run --command=bramble-proxy {app_id} \\"$@\\"\\n";\n'
+		'    fs::write(&tmp, script).ok()?;\n'
+		'    fs::set_permissions(&tmp, fs::Permissions::from_mode(0o755)).ok()?;\n'
+		'    fs::rename(&tmp, &dest).ok()?;\n'
+		'    Some(dest)\n'
+		'}',
+	)
+	replace_once(
+		manifest,
+		'    FIREFOX_FAMILY.iter().any(|dir| home.join(dir).is_dir())\n'
+		'        || config.join("mozilla/firefox").is_dir()',
+		'    FIREFOX_FAMILY.iter().any(|dir| home.join(dir).is_dir())\n'
+		'        || config.join("mozilla/firefox").is_dir()\n'
+		'        || (cfg!(feature = "flatpak") && home.join(FIREFOX_HOSTS).is_dir())',
 	)
 	replace_once(
 		lib,

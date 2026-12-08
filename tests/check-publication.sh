@@ -53,10 +53,21 @@ for size in ("32x32", "64x64", "128x128", "256x256", "512x512"):
     assert icon.is_file() and icon.stat().st_size > 0, f"Missing icon: {icon}"
 
 manifest = Path("io.github._0cwa.Bramble.yml").read_text(encoding="utf-8")
-for forbidden in ("--share=network", "--filesystem=home", "--filesystem=host"):
+for forbidden in ("--filesystem=home", "--filesystem=host", "--filesystem=host-os", "--filesystem=host-etc"):
     assert forbidden not in manifest, f"Forbidden sandbox permission in manifest: {forbidden}"
-assert re.search(r"^[ \t]*-[ \t]+--talk-name=org\.freedesktop\.secrets[ \t]*$", manifest, re.MULTILINE), (
-    "Missing Secret Service permission (--talk-name=org.freedesktop.secrets) in manifest"
+for required in (
+    r"^[ \t]*-[ \t]+--share=network[ \t]*$",
+    r"^[ \t]*-[ \t]+--talk-name=org\.freedesktop\.secrets[ \t]*$",
+    r"^[ \t]*-[ \t]+--filesystem=~/\.mozilla/native-messaging-hosts:create[ \t]*$",
+    r"^[ \t]*-[ \t]+--filesystem=xdg-config/google-chrome/NativeMessagingHosts[ \t]*$",
+    r"^[ \t]*-[ \t]+--filesystem=xdg-config/chromium/NativeMessagingHosts[ \t]*$",
+    r"^[ \t]*-[ \t]+--filesystem=xdg-config/trivalent/NativeMessagingHosts[ \t]*$",
+):
+    assert re.search(required, manifest, re.MULTILINE), (
+        f"Missing required sandbox permission in manifest: {required}"
+    )
+assert not re.search(r"--filesystem=xdg-config/[^/\s]+(?:/[^:\s]+)*/NativeMessagingHosts:create\b", manifest), (
+    "Chromium NativeMessagingHosts mounts must omit :create to avoid littering host config dirs"
 )
 
 urls = re.findall(r"^[ \t]*url:[ \t]*(\S+)[ \t]*$", manifest, re.MULTILINE)
@@ -137,13 +148,25 @@ assert cp.get("Application", "runtime") == f"org.gnome.Platform/{arch}/51"
 
 shared = [s for s in cp.get("Context", "shared", fallback="").split(";") if s]
 assert "ipc" in shared, f"Missing ipc in shared context: {shared}"
-assert "network" not in shared, f"Unexpected network permission in shared context: {shared}"
+assert "network" in shared, f"Missing network permission in shared context: {shared}"
 
 filesystems = [s for s in cp.get("Context", "filesystems", fallback="").split(";") if s]
 for forbidden in ("home", "host", "host-os", "host-etc"):
     assert not any(fs == forbidden or fs.startswith(f"{forbidden}:") for fs in filesystems), (
         f"Unexpected broad filesystem permission {forbidden!r}: {filesystems}"
     )
+assert "~/.mozilla/native-messaging-hosts:create" in filesystems, (
+    f"Missing Firefox native messaging hosts permission in filesystems: {filesystems}"
+)
+for expected_fs in (
+    "xdg-config/google-chrome/NativeMessagingHosts",
+    "xdg-config/chromium/NativeMessagingHosts",
+    "xdg-config/trivalent/NativeMessagingHosts",
+):
+    assert expected_fs in filesystems, f"Missing Chromium native messaging hosts permission {expected_fs!r}: {filesystems}"
+assert not any(fs.endswith("/NativeMessagingHosts:create") for fs in filesystems), (
+    f"Unexpected :create on Chromium NativeMessagingHosts mount: {filesystems}"
+)
 
 assert cp.get("Session Bus Policy", "org.freedesktop.secrets", fallback="") == "talk", (
     "Missing Session Bus Policy org.freedesktop.secrets=talk in bundle metadata"
@@ -158,6 +181,7 @@ for line in listing.splitlines():
 
 required_files = [
     "/files/bin/bramble-desktop",
+    "/files/bin/bramble-proxy",
     "/files/share/applications/io.github._0cwa.Bramble.desktop",
     "/files/share/metainfo/io.github._0cwa.Bramble.metainfo.xml",
     "/files/share/icons/hicolor/32x32/apps/io.github._0cwa.Bramble.png",

@@ -16,11 +16,11 @@
 The Flatpak builds Bramble's desktop client from the pinned upstream commit in `bramble-release.json`, with downstream adaptations in `patches/apply.py`:
 
 - **Flatpak-managed updates:** Bramble's built-in self-updater (`tauri-plugin-updater` / `sigsum`) and login autostart (`tauri-plugin-autostart`) are compiled out via the `flatpak` Cargo feature so Flatpak manages application updates cleanly.
-- **Offline-by-default vault sandbox:** The manifest (`io.github._0cwa.Bramble.yml`) omits `--share=network`, `--filesystem=home`, and `--filesystem=host`. Bramble runs with Wayland (`fallback-x11`), DRI, IPC, Secret Service credential store access (`org.freedesktop.secrets`), status notifier integration, and app-private storage under `~/.var/app/io.github._0cwa.Bramble`.
-- **Optional network access:** If you explicitly want network features inside Bramble, grant network access per user and restart the app:
+- **Scoped vault sandbox with sync and browser pairing:** The manifest (`io.github._0cwa.Bramble.yml`) omits `--filesystem=home` and `--filesystem=host`. Bramble runs with network access (`--share=network`, for multi-device vault sync, cloud backups, and email aliases), Wayland (`fallback-x11`), DRI, IPC, Secret Service credential store access (`org.freedesktop.secrets`), status notifier integration, targeted browser native-messaging host directories (`~/.mozilla/native-messaging-hosts` and Chromium `NativeMessagingHosts`) for pairing with the Bramble browser extension, and app-private storage under `~/.var/app/io.github._0cwa.Bramble`. On a fresh Chromium-family browser profile whose `NativeMessagingHosts` directory does not exist yet, create it once (`mkdir -p ~/.config/<browser>/NativeMessagingHosts`) and restart Bramble so it can register the native-messaging host manifest.
+- **Optional offline-only mode:** If you want to restrict Bramble to offline-only use, revoke network access per user and restart the app:
 
   ```bash
-  flatpak override --user --share=network io.github._0cwa.Bramble
+  flatpak override --user --unshare=network io.github._0cwa.Bramble
   ```
 
 ## Installation and automatic updates
