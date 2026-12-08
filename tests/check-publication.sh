@@ -55,6 +55,9 @@ for size in ("32x32", "64x64", "128x128", "256x256", "512x512"):
 manifest = Path("io.github._0cwa.Bramble.yml").read_text(encoding="utf-8")
 for forbidden in ("--share=network", "--filesystem=home", "--filesystem=host"):
     assert forbidden not in manifest, f"Forbidden sandbox permission in manifest: {forbidden}"
+assert re.search(r"^[ \t]*-[ \t]+--talk-name=org\.freedesktop\.secrets[ \t]*$", manifest, re.MULTILINE), (
+    "Missing Secret Service permission (--talk-name=org.freedesktop.secrets) in manifest"
+)
 
 urls = re.findall(r"^[ \t]*url:[ \t]*(\S+)[ \t]*$", manifest, re.MULTILINE)
 assert urls, "Manifest has no source URLs"
@@ -141,6 +144,10 @@ for forbidden in ("home", "host", "host-os", "host-etc"):
     assert not any(fs == forbidden or fs.startswith(f"{forbidden}:") for fs in filesystems), (
         f"Unexpected broad filesystem permission {forbidden!r}: {filesystems}"
     )
+
+assert cp.get("Session Bus Policy", "org.freedesktop.secrets", fallback="") == "talk", (
+    "Missing Session Bus Policy org.freedesktop.secrets=talk in bundle metadata"
+)
 
 listing = Path(listing_path).read_text(encoding="utf-8")
 paths = set()
