@@ -14,16 +14,22 @@ finish-args:
   - --talk-name=org.freedesktop.secrets
   - --talk-name=org.kde.StatusNotifierWatcher
   - --filesystem=~/.mozilla/native-messaging-hosts:create
-  - --filesystem=xdg-config/google-chrome/NativeMessagingHosts
-  - --filesystem=xdg-config/google-chrome-beta/NativeMessagingHosts
-  - --filesystem=xdg-config/google-chrome-unstable/NativeMessagingHosts
-  - --filesystem=xdg-config/chromium/NativeMessagingHosts
-  - --filesystem=xdg-config/BraveSoftware/Brave-Browser/NativeMessagingHosts
-  - --filesystem=xdg-config/BraveSoftware/Brave-Browser-Beta/NativeMessagingHosts
-  - --filesystem=xdg-config/microsoft-edge/NativeMessagingHosts
-  - --filesystem=xdg-config/vivaldi/NativeMessagingHosts
-  - --filesystem=xdg-config/opera/NativeMessagingHosts
-  - --filesystem=xdg-config/trivalent/NativeMessagingHosts
+  - --filesystem=xdg-config/google-chrome/NativeMessagingHosts:create
+  - --filesystem=xdg-config/google-chrome-beta/NativeMessagingHosts:create
+  - --filesystem=xdg-config/google-chrome-unstable/NativeMessagingHosts:create
+  - --filesystem=xdg-config/chromium/NativeMessagingHosts:create
+  - --filesystem=xdg-config/BraveSoftware/Brave-Browser/NativeMessagingHosts:create
+  - --filesystem=xdg-config/BraveSoftware/Brave-Browser-Beta/NativeMessagingHosts:create
+  - --filesystem=xdg-config/microsoft-edge/NativeMessagingHosts:create
+  - --filesystem=xdg-config/vivaldi/NativeMessagingHosts:create
+  - --filesystem=xdg-config/opera/NativeMessagingHosts:create
+  - --filesystem=xdg-config/trivalent/NativeMessagingHosts:create
+  - --filesystem=~/.var/app/com.google.Chrome/config/google-chrome/NativeMessagingHosts
+  - --filesystem=~/.var/app/org.chromium.Chromium/config/chromium/NativeMessagingHosts
+  - --filesystem=~/.var/app/com.brave.Browser/config/BraveSoftware/Brave-Browser/NativeMessagingHosts
+  - --filesystem=~/.var/app/com.microsoft.Edge/config/microsoft-edge/NativeMessagingHosts
+  - --filesystem=~/.var/app/com.vivaldi.Vivaldi/config/vivaldi/NativeMessagingHosts
+  - --filesystem=~/.var/app/com.opera.Opera/config/opera/NativeMessagingHosts
 cleanup:
   - /libexec/flatpak-build-tools
   - /include
@@ -71,7 +77,7 @@ modules:
       - --prefix=/app/libexec/flatpak-build-tools/intltool
     sources:
       - type: archive
-        url: https://launchpad.net/intltool/trunk/0.51.0/+download/intltool-0.51.0.tar.gz
+        url: https://deb.debian.org/debian/pool/main/i/intltool/intltool_0.51.0.orig.tar.gz
         sha256: 67c74d94196b153b774ab9f89b2fa6c6ba79352407037c8c14d5aeb334e959cd
   - name: libdbusmenu
     buildsystem: simple
@@ -82,7 +88,7 @@ modules:
         LD_LIBRARY_PATH: /app/lib
     sources:
       - type: archive
-        url: https://launchpad.net/libdbusmenu/16.04/16.04.0/+download/libdbusmenu-16.04.0.tar.gz
+        url: https://src.fedoraproject.org/repo/pkgs/libdbusmenu/libdbusmenu-16.04.0.tar.gz/sha512/ee9654ac4ed94bdebc94a6db83b126784273a417a645b2881b2ba676a5f67d7fc95dd2bb37bfb0890aa47299ed73cb21ed7de8b75f3fed6b69bfd39065062241/libdbusmenu-16.04.0.tar.gz
         sha256: b9cc4a2acd74509435892823607d966d424bd9ad5d0b00938f27240a1bfa878a
     build-commands:
       - for d in /usr/share/automake-*; do if [ -f "$d/config.guess" ]; then cp -f "$d/config.guess" "$d/config.sub" .; fi; done

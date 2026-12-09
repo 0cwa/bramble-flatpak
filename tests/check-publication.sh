@@ -59,15 +59,17 @@ for required in (
     r"^[ \t]*-[ \t]+--share=network[ \t]*$",
     r"^[ \t]*-[ \t]+--talk-name=org\.freedesktop\.secrets[ \t]*$",
     r"^[ \t]*-[ \t]+--filesystem=~/\.mozilla/native-messaging-hosts:create[ \t]*$",
-    r"^[ \t]*-[ \t]+--filesystem=xdg-config/google-chrome/NativeMessagingHosts[ \t]*$",
-    r"^[ \t]*-[ \t]+--filesystem=xdg-config/chromium/NativeMessagingHosts[ \t]*$",
-    r"^[ \t]*-[ \t]+--filesystem=xdg-config/trivalent/NativeMessagingHosts[ \t]*$",
+    r"^[ \t]*-[ \t]+--filesystem=xdg-config/google-chrome/NativeMessagingHosts:create[ \t]*$",
+    r"^[ \t]*-[ \t]+--filesystem=xdg-config/chromium/NativeMessagingHosts:create[ \t]*$",
+    r"^[ \t]*-[ \t]+--filesystem=xdg-config/trivalent/NativeMessagingHosts:create[ \t]*$",
+    r"^[ \t]*-[ \t]+--filesystem=~/\.var/app/com\.brave\.Browser/config/BraveSoftware/Brave-Browser/NativeMessagingHosts[ \t]*$",
+    r"^[ \t]*-[ \t]+--filesystem=~/\.var/app/com\.google\.Chrome/config/google-chrome/NativeMessagingHosts[ \t]*$",
 ):
     assert re.search(required, manifest, re.MULTILINE), (
         f"Missing required sandbox permission in manifest: {required}"
     )
-assert not re.search(r"--filesystem=xdg-config/[^/\s]+(?:/[^:\s]+)*/NativeMessagingHosts:create\b", manifest), (
-    "Chromium NativeMessagingHosts mounts must omit :create to avoid littering host config dirs"
+assert not re.search(r"--filesystem=~/\.var/app/[^\s]+/NativeMessagingHosts:create\b", manifest), (
+    "Flatpak browser NativeMessagingHosts mounts must omit :create to avoid creating dirs for uninstalled Flatpak browsers"
 )
 
 urls = re.findall(r"^[ \t]*url:[ \t]*(\S+)[ \t]*$", manifest, re.MULTILINE)
@@ -159,13 +161,15 @@ assert "~/.mozilla/native-messaging-hosts:create" in filesystems, (
     f"Missing Firefox native messaging hosts permission in filesystems: {filesystems}"
 )
 for expected_fs in (
-    "xdg-config/google-chrome/NativeMessagingHosts",
-    "xdg-config/chromium/NativeMessagingHosts",
-    "xdg-config/trivalent/NativeMessagingHosts",
+    "xdg-config/google-chrome/NativeMessagingHosts:create",
+    "xdg-config/chromium/NativeMessagingHosts:create",
+    "xdg-config/trivalent/NativeMessagingHosts:create",
+    "~/.var/app/com.brave.Browser/config/BraveSoftware/Brave-Browser/NativeMessagingHosts",
+    "~/.var/app/com.google.Chrome/config/google-chrome/NativeMessagingHosts",
 ):
     assert expected_fs in filesystems, f"Missing Chromium native messaging hosts permission {expected_fs!r}: {filesystems}"
-assert not any(fs.endswith("/NativeMessagingHosts:create") for fs in filesystems), (
-    f"Unexpected :create on Chromium NativeMessagingHosts mount: {filesystems}"
+assert not any(fs.startswith("~/.var/app/") and fs.endswith("/NativeMessagingHosts:create") for fs in filesystems), (
+    f"Unexpected :create on Flatpak browser NativeMessagingHosts mount: {filesystems}"
 )
 
 assert cp.get("Session Bus Policy", "org.freedesktop.secrets", fallback="") == "talk", (
