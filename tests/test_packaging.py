@@ -394,11 +394,12 @@ class PackagingConsistencyTests(unittest.TestCase):
             r"(?m)^[ \t]*-[ \t]+--filesystem=xdg-config/google-chrome/NativeMessagingHosts:create[ \t]*$",
             r"(?m)^[ \t]*-[ \t]+--filesystem=xdg-config/chromium/NativeMessagingHosts:create[ \t]*$",
             r"(?m)^[ \t]*-[ \t]+--filesystem=xdg-config/trivalent/NativeMessagingHosts:create[ \t]*$",
-            r"(?m)^[ \t]*-[ \t]+--filesystem=~/\.var/app/com\.brave\.Browser/config/BraveSoftware/Brave-Browser/NativeMessagingHosts[ \t]*$",
-            r"(?m)^[ \t]*-[ \t]+--filesystem=~/\.var/app/com\.google\.Chrome/config/google-chrome/NativeMessagingHosts[ \t]*$",
+            r"(?m)^[ \t]*-[ \t]+--filesystem=~/\.var/app/com\.brave\.Browser/config/BraveSoftware/Brave-Browser/NativeMessagingHosts:create[ \t]*$",
+            r"(?m)^[ \t]*-[ \t]+--filesystem=~/\.var/app/com\.google\.Chrome/config/google-chrome/NativeMessagingHosts:create[ \t]*$",
+            r"(?m)^[ \t]*-[ \t]+--filesystem=~/\.var/app/io\.gitlab\.librewolf-community/\.librewolf/native-messaging-hosts:create[ \t]*$",
+            r"(?m)^[ \t]*-[ \t]+--filesystem=~/\.var/app/org\.mozilla\.firefox/\.mozilla/native-messaging-hosts:create[ \t]*$",
         ):
             self.assertRegex(manifest, required)
-        self.assertNotRegex(manifest, r"--filesystem=~/\.var/app/\S+/NativeMessagingHosts:create\b")
         urls = re.findall(r"^[ \t]*url:[ \t]*(\S+)[ \t]*$", manifest, re.MULTILINE)
         self.assertTrue(urls)
         for url in urls:
@@ -408,7 +409,7 @@ class PackagingConsistencyTests(unittest.TestCase):
     def test_patches_apply_on_synthetic_source(self):
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp) / "bramble"
-            (src / "clients/desktop/src-tauri/src").mkdir(parents=True)
+            (src / "clients/desktop/src-tauri/src/bin").mkdir(parents=True)
             (src / "clients/desktop/src-tauri/capabilities").mkdir(parents=True)
             (src / "clients/desktop/src-tauri/Cargo.toml").write_text(
                 '[package]\nname = "bramble-desktop"\n\n'
@@ -478,6 +479,34 @@ class PackagingConsistencyTests(unittest.TestCase):
                 '}\n',
                 encoding="utf-8",
             )
+            (src / "clients/desktop/src-tauri/src/socket.rs").write_text(
+                'pub fn listen(root: &Path) -> std::io::Result<()> {\n'
+                '    let listener = ipc::Listener::bind(root)?;\n'
+                '    let root = root.to_path_buf();\n'
+                '    thread::spawn(move || {\n'
+                '        for stream in listener.incoming() {\n'
+                '        }\n'
+                '    });\n'
+                '    Ok(())\n'
+                '}\n',
+                encoding="utf-8",
+            )
+            (src / "clients/desktop/src-tauri/src/bin/proxy.rs").write_text(
+                'fn main() -> ExitCode {\n'
+                '    let Some(root) = ipc::client_root() else {\n'
+                '        eprintln!("bramble-proxy: unsupported platform");\n'
+                '        report_unavailable();\n'
+                '        return ExitCode::FAILURE;\n'
+                '    };\n\n'
+                '    let Ok(socket) = ipc::connect(&root) else {\n'
+                '        // The ordinary case when Bramble is not running, not an error worth shouting about.\n'
+                '        eprintln!("bramble-proxy: no app listening for {}", root.display());\n'
+                '        report_unavailable();\n'
+                '        return ExitCode::FAILURE;\n'
+                '    };\n'
+                '}\n',
+                encoding="utf-8",
+            )
             (src / "clients/desktop/src-tauri/src/lifetime.rs").write_text(
                 'pub fn install_tray(app: &AppHandle) -> tauri::Result<()> {\n'
                 '    builder.build(app)?;\n'
@@ -506,9 +535,14 @@ class PackagingConsistencyTests(unittest.TestCase):
             self.assertIn("flatpak_proxy_wrapper()", manifest_rs)
             self.assertIn("exec flatpak run --command=bramble-proxy io.github._0cwa.Bramble", manifest_rs)
             self.assertIn('("Trivalent", "trivalent")', manifest_rs)
-            self.assertIn('const FLATPAK_BROWSERS: &[(&str, &str)]', manifest_rs)
-            self.assertIn('fn install_flatpak_browsers(home: &Path, proxy: &Path)', manifest_rs)
-            self.assertIn('installed.extend(install_flatpak_browsers(Path::new(&home), &proxy));', manifest_rs)
+            self.assertIn('pub(crate) const FLATPAK_BROWSER_HOSTS: &[(&str, &str, &str, bool)]', manifest_rs)
+            self.assertIn('fn install_flatpak_browsers(home: &Path)', manifest_rs)
+            self.assertIn('installed.extend(install_flatpak_browsers(Path::new(&home)));', manifest_rs)
+            socket_rs = (src / "clients/desktop/src-tauri/src/socket.rs").read_text(encoding="utf-8")
+            self.assertIn("spawn_flatpak_browser_bridges(&root);", socket_rs)
+            self.assertIn("crate::manifest::FLATPAK_BROWSER_HOSTS", socket_rs)
+            proxy_rs = (src / "clients/desktop/src-tauri/src/bin/proxy.rs").read_text(encoding="utf-8")
+            self.assertIn("/proc/self/fd/{}/.bramble.sock", proxy_rs)
             self.assertIn('let xdg = if cfg!(feature = "flatpak") {', manifest_rs)
             self.assertIn('cfg!(feature = "flatpak") && home.join(FIREFOX_HOSTS).is_dir()', manifest_rs)
             patched_lifetime = (src / "clients/desktop/src-tauri/src/lifetime.rs").read_text(encoding="utf-8")

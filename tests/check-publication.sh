@@ -62,15 +62,14 @@ for required in (
     r"^[ \t]*-[ \t]+--filesystem=xdg-config/google-chrome/NativeMessagingHosts:create[ \t]*$",
     r"^[ \t]*-[ \t]+--filesystem=xdg-config/chromium/NativeMessagingHosts:create[ \t]*$",
     r"^[ \t]*-[ \t]+--filesystem=xdg-config/trivalent/NativeMessagingHosts:create[ \t]*$",
-    r"^[ \t]*-[ \t]+--filesystem=~/\.var/app/com\.brave\.Browser/config/BraveSoftware/Brave-Browser/NativeMessagingHosts[ \t]*$",
-    r"^[ \t]*-[ \t]+--filesystem=~/\.var/app/com\.google\.Chrome/config/google-chrome/NativeMessagingHosts[ \t]*$",
+    r"^[ \t]*-[ \t]+--filesystem=~/\.var/app/com\.brave\.Browser/config/BraveSoftware/Brave-Browser/NativeMessagingHosts:create[ \t]*$",
+    r"^[ \t]*-[ \t]+--filesystem=~/\.var/app/com\.google\.Chrome/config/google-chrome/NativeMessagingHosts:create[ \t]*$",
+    r"^[ \t]*-[ \t]+--filesystem=~/\.var/app/io\.gitlab\.librewolf-community/\.librewolf/native-messaging-hosts:create[ \t]*$",
+    r"^[ \t]*-[ \t]+--filesystem=~/\.var/app/org\.mozilla\.firefox/\.mozilla/native-messaging-hosts:create[ \t]*$",
 ):
     assert re.search(required, manifest, re.MULTILINE), (
         f"Missing required sandbox permission in manifest: {required}"
     )
-assert not re.search(r"--filesystem=~/\.var/app/[^\s]+/NativeMessagingHosts:create\b", manifest), (
-    "Flatpak browser NativeMessagingHosts mounts must omit :create to avoid creating dirs for uninstalled Flatpak browsers"
-)
 
 urls = re.findall(r"^[ \t]*url:[ \t]*(\S+)[ \t]*$", manifest, re.MULTILINE)
 assert urls, "Manifest has no source URLs"
@@ -164,13 +163,12 @@ for expected_fs in (
     "xdg-config/google-chrome/NativeMessagingHosts:create",
     "xdg-config/chromium/NativeMessagingHosts:create",
     "xdg-config/trivalent/NativeMessagingHosts:create",
-    "~/.var/app/com.brave.Browser/config/BraveSoftware/Brave-Browser/NativeMessagingHosts",
-    "~/.var/app/com.google.Chrome/config/google-chrome/NativeMessagingHosts",
+    "~/.var/app/com.brave.Browser/config/BraveSoftware/Brave-Browser/NativeMessagingHosts:create",
+    "~/.var/app/com.google.Chrome/config/google-chrome/NativeMessagingHosts:create",
+    "~/.var/app/io.gitlab.librewolf-community/.librewolf/native-messaging-hosts:create",
+    "~/.var/app/org.mozilla.firefox/.mozilla/native-messaging-hosts:create",
 ):
-    assert expected_fs in filesystems, f"Missing Chromium native messaging hosts permission {expected_fs!r}: {filesystems}"
-assert not any(fs.startswith("~/.var/app/") and fs.endswith("/NativeMessagingHosts:create") for fs in filesystems), (
-    f"Unexpected :create on Flatpak browser NativeMessagingHosts mount: {filesystems}"
-)
+    assert expected_fs in filesystems, f"Missing browser native messaging hosts permission {expected_fs!r}: {filesystems}"
 
 assert cp.get("Session Bus Policy", "org.freedesktop.secrets", fallback="") == "talk", (
     "Missing Session Bus Policy org.freedesktop.secrets=talk in bundle metadata"
