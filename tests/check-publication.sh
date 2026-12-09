@@ -58,6 +58,7 @@ for forbidden in ("--filesystem=home", "--filesystem=host", "--filesystem=host-o
 for required in (
     r"^[ \t]*-[ \t]+--share=network[ \t]*$",
     r"^[ \t]*-[ \t]+--talk-name=org\.freedesktop\.secrets[ \t]*$",
+    r"^[ \t]*-[ \t]+--filesystem=~/\.ssh:create[ \t]*$",
     r"^[ \t]*-[ \t]+--filesystem=~/\.mozilla/native-messaging-hosts:create[ \t]*$",
     r"^[ \t]*-[ \t]+--filesystem=xdg-config/google-chrome/NativeMessagingHosts:create[ \t]*$",
     r"^[ \t]*-[ \t]+--filesystem=xdg-config/chromium/NativeMessagingHosts:create[ \t]*$",
@@ -156,6 +157,9 @@ for forbidden in ("home", "host", "host-os", "host-etc"):
     assert not any(fs == forbidden or fs.startswith(f"{forbidden}:") for fs in filesystems), (
         f"Unexpected broad filesystem permission {forbidden!r}: {filesystems}"
     )
+assert "~/.ssh:create" in filesystems, (
+    f"Missing SSH agent permission in filesystems: {filesystems}"
+)
 assert "~/.mozilla/native-messaging-hosts:create" in filesystems, (
     f"Missing Firefox native messaging hosts permission in filesystems: {filesystems}"
 )

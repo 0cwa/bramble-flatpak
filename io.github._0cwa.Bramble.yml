@@ -13,6 +13,7 @@ finish-args:
   - --device=dri
   - --talk-name=org.freedesktop.secrets
   - --talk-name=org.kde.StatusNotifierWatcher
+  - --filesystem=~/.ssh:create
   - --filesystem=~/.mozilla/native-messaging-hosts:create
   - --filesystem=xdg-config/google-chrome/NativeMessagingHosts:create
   - --filesystem=xdg-config/google-chrome-beta/NativeMessagingHosts:create
