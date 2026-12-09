@@ -141,7 +141,34 @@ def apply(root: Path, *, app_id: str = APP_ID) -> None:
 	replace_once(
 		manifest,
 		'    ("Opera", "opera"),\n];',
-		'    ("Opera", "opera"),\n    ("Trivalent", "trivalent"),\n];',
+		'    ("Opera", "opera"),\n'
+		'    ("Trivalent", "trivalent"),\n'
+		'];\n\n'
+		'/// Flatpak-packaged Chromium-family browsers, relative to HOME.\n'
+		'#[cfg(all(target_os = "linux", feature = "flatpak"))]\n'
+		'const FLATPAK_BROWSERS: &[(&str, &str)] = &[\n'
+		'    ("Chrome (Flatpak)", ".var/app/com.google.Chrome/config/google-chrome"),\n'
+		'    ("Chromium (Flatpak)", ".var/app/org.chromium.Chromium/config/chromium"),\n'
+		'    ("Brave (Flatpak)", ".var/app/com.brave.Browser/config/BraveSoftware/Brave-Browser"),\n'
+		'    ("Edge (Flatpak)", ".var/app/com.microsoft.Edge/config/microsoft-edge"),\n'
+		'    ("Vivaldi (Flatpak)", ".var/app/com.vivaldi.Vivaldi/config/vivaldi"),\n'
+		'    ("Opera (Flatpak)", ".var/app/com.opera.Opera/config/opera"),\n'
+		'];\n\n'
+		'#[cfg(all(target_os = "linux", feature = "flatpak"))]\n'
+		'fn install_flatpak_browsers(home: &Path, proxy: &Path) -> Vec<&\'static str> {\n'
+		'    let mut installed = Vec::new();\n'
+		'    for (name, relative) in FLATPAK_BROWSERS {\n'
+		'        let dir = home.join(relative);\n'
+		'        if !dir.join("NativeMessagingHosts").is_dir() {\n'
+		'            continue;\n'
+		'        }\n'
+		'        match install_into(&dir, proxy) {\n'
+		'            Ok(()) => installed.push(*name),\n'
+		'            Err(e) => log::warn!("native messaging manifest for {name}: {e}"),\n'
+		'        }\n'
+		'    }\n'
+		'    installed\n'
+		'}',
 	)
 	replace_once(
 		manifest,
@@ -198,6 +225,19 @@ def apply(root: Path, *, app_id: str = APP_ID) -> None:
 		'    FIREFOX_FAMILY.iter().any(|dir| home.join(dir).is_dir())\n'
 		'        || config.join("mozilla/firefox").is_dir()\n'
 		'        || (cfg!(feature = "flatpak") && home.join(FIREFOX_HOSTS).is_dir())',
+	)
+	replace_once(
+		manifest,
+		'                #[cfg(target_os = "macos")]\n'
+		'                if install_orion(Path::new(&home), &proxy) {\n'
+		'                    installed.push("Orion");\n'
+		'                }',
+		'                #[cfg(all(target_os = "linux", feature = "flatpak"))]\n'
+		'                installed.extend(install_flatpak_browsers(Path::new(&home), &proxy));\n'
+		'                #[cfg(target_os = "macos")]\n'
+		'                if install_orion(Path::new(&home), &proxy) {\n'
+		'                    installed.push("Orion");\n'
+		'                }',
 	)
 	replace_once(
 		lib,

@@ -391,12 +391,14 @@ class PackagingConsistencyTests(unittest.TestCase):
             r"(?m)^[ \t]*-[ \t]+--share=network[ \t]*$",
             r"(?m)^[ \t]*-[ \t]+--talk-name=org\.freedesktop\.secrets[ \t]*$",
             r"(?m)^[ \t]*-[ \t]+--filesystem=~/\.mozilla/native-messaging-hosts:create[ \t]*$",
-            r"(?m)^[ \t]*-[ \t]+--filesystem=xdg-config/google-chrome/NativeMessagingHosts[ \t]*$",
-            r"(?m)^[ \t]*-[ \t]+--filesystem=xdg-config/chromium/NativeMessagingHosts[ \t]*$",
-            r"(?m)^[ \t]*-[ \t]+--filesystem=xdg-config/trivalent/NativeMessagingHosts[ \t]*$",
+            r"(?m)^[ \t]*-[ \t]+--filesystem=xdg-config/google-chrome/NativeMessagingHosts:create[ \t]*$",
+            r"(?m)^[ \t]*-[ \t]+--filesystem=xdg-config/chromium/NativeMessagingHosts:create[ \t]*$",
+            r"(?m)^[ \t]*-[ \t]+--filesystem=xdg-config/trivalent/NativeMessagingHosts:create[ \t]*$",
+            r"(?m)^[ \t]*-[ \t]+--filesystem=~/\.var/app/com\.brave\.Browser/config/BraveSoftware/Brave-Browser/NativeMessagingHosts[ \t]*$",
+            r"(?m)^[ \t]*-[ \t]+--filesystem=~/\.var/app/com\.google\.Chrome/config/google-chrome/NativeMessagingHosts[ \t]*$",
         ):
             self.assertRegex(manifest, required)
-        self.assertNotRegex(manifest, r"--filesystem=xdg-config/\S+/NativeMessagingHosts:create\b")
+        self.assertNotRegex(manifest, r"--filesystem=~/\.var/app/\S+/NativeMessagingHosts:create\b")
         urls = re.findall(r"^[ \t]*url:[ \t]*(\S+)[ \t]*$", manifest, re.MULTILINE)
         self.assertTrue(urls)
         for url in urls:
@@ -467,6 +469,12 @@ class PackagingConsistencyTests(unittest.TestCase):
                 'fn firefox_present(home: &Path, config: &Path) -> bool {\n'
                 '    FIREFOX_FAMILY.iter().any(|dir| home.join(dir).is_dir())\n'
                 '        || config.join("mozilla/firefox").is_dir()\n'
+                '}\n'
+                'pub fn refresh() {\n'
+                '                #[cfg(target_os = "macos")]\n'
+                '                if install_orion(Path::new(&home), &proxy) {\n'
+                '                    installed.push("Orion");\n'
+                '                }\n'
                 '}\n',
                 encoding="utf-8",
             )
@@ -498,6 +506,9 @@ class PackagingConsistencyTests(unittest.TestCase):
             self.assertIn("flatpak_proxy_wrapper()", manifest_rs)
             self.assertIn("exec flatpak run --command=bramble-proxy io.github._0cwa.Bramble", manifest_rs)
             self.assertIn('("Trivalent", "trivalent")', manifest_rs)
+            self.assertIn('const FLATPAK_BROWSERS: &[(&str, &str)]', manifest_rs)
+            self.assertIn('fn install_flatpak_browsers(home: &Path, proxy: &Path)', manifest_rs)
+            self.assertIn('installed.extend(install_flatpak_browsers(Path::new(&home), &proxy));', manifest_rs)
             self.assertIn('let xdg = if cfg!(feature = "flatpak") {', manifest_rs)
             self.assertIn('cfg!(feature = "flatpak") && home.join(FIREFOX_HOSTS).is_dir()', manifest_rs)
             patched_lifetime = (src / "clients/desktop/src-tauri/src/lifetime.rs").read_text(encoding="utf-8")

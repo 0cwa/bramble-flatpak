@@ -14,16 +14,22 @@ finish-args:
   - --talk-name=org.freedesktop.secrets
   - --talk-name=org.kde.StatusNotifierWatcher
   - --filesystem=~/.mozilla/native-messaging-hosts:create
-  - --filesystem=xdg-config/google-chrome/NativeMessagingHosts
-  - --filesystem=xdg-config/google-chrome-beta/NativeMessagingHosts
-  - --filesystem=xdg-config/google-chrome-unstable/NativeMessagingHosts
-  - --filesystem=xdg-config/chromium/NativeMessagingHosts
-  - --filesystem=xdg-config/BraveSoftware/Brave-Browser/NativeMessagingHosts
-  - --filesystem=xdg-config/BraveSoftware/Brave-Browser-Beta/NativeMessagingHosts
-  - --filesystem=xdg-config/microsoft-edge/NativeMessagingHosts
-  - --filesystem=xdg-config/vivaldi/NativeMessagingHosts
-  - --filesystem=xdg-config/opera/NativeMessagingHosts
-  - --filesystem=xdg-config/trivalent/NativeMessagingHosts
+  - --filesystem=xdg-config/google-chrome/NativeMessagingHosts:create
+  - --filesystem=xdg-config/google-chrome-beta/NativeMessagingHosts:create
+  - --filesystem=xdg-config/google-chrome-unstable/NativeMessagingHosts:create
+  - --filesystem=xdg-config/chromium/NativeMessagingHosts:create
+  - --filesystem=xdg-config/BraveSoftware/Brave-Browser/NativeMessagingHosts:create
+  - --filesystem=xdg-config/BraveSoftware/Brave-Browser-Beta/NativeMessagingHosts:create
+  - --filesystem=xdg-config/microsoft-edge/NativeMessagingHosts:create
+  - --filesystem=xdg-config/vivaldi/NativeMessagingHosts:create
+  - --filesystem=xdg-config/opera/NativeMessagingHosts:create
+  - --filesystem=xdg-config/trivalent/NativeMessagingHosts:create
+  - --filesystem=~/.var/app/com.google.Chrome/config/google-chrome/NativeMessagingHosts
+  - --filesystem=~/.var/app/org.chromium.Chromium/config/chromium/NativeMessagingHosts
+  - --filesystem=~/.var/app/com.brave.Browser/config/BraveSoftware/Brave-Browser/NativeMessagingHosts
+  - --filesystem=~/.var/app/com.microsoft.Edge/config/microsoft-edge/NativeMessagingHosts
+  - --filesystem=~/.var/app/com.vivaldi.Vivaldi/config/vivaldi/NativeMessagingHosts
+  - --filesystem=~/.var/app/com.opera.Opera/config/opera/NativeMessagingHosts
 cleanup:
   - /libexec/flatpak-build-tools
   - /include
