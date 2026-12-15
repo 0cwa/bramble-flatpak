@@ -511,6 +511,8 @@ class PackagingConsistencyTests(unittest.TestCase):
             (src / "clients/desktop/src-tauri/src/lifetime.rs").write_text(
                 'pub fn install_tray(app: &AppHandle) -> tauri::Result<()> {\n'
                 '    builder.build(app)?;\n'
+                '    #[cfg(windows)]\n'
+                '    watch_taskbar(app.clone());\n'
                 '    Ok(())\n'
                 '}\n',
                 encoding="utf-8",
@@ -544,6 +546,8 @@ class PackagingConsistencyTests(unittest.TestCase):
             self.assertIn("crate::manifest::FLATPAK_BROWSER_HOSTS", socket_rs)
             proxy_rs = (src / "clients/desktop/src-tauri/src/bin/proxy.rs").read_text(encoding="utf-8")
             self.assertIn("/proc/self/fd/{}/.bramble.sock", proxy_rs)
+            # Upstream code after the connect names `root`, so it must stay in the outer scope.
+            self.assertIn("let (socket, root) = if let Some(found) = sibling_socket {", proxy_rs)
             self.assertIn('let xdg = if cfg!(feature = "flatpak") {', manifest_rs)
             self.assertIn('cfg!(feature = "flatpak") && home.join(FIREFOX_HOSTS).is_dir()', manifest_rs)
             patched_lifetime = (src / "clients/desktop/src-tauri/src/lifetime.rs").read_text(encoding="utf-8")
