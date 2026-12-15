@@ -391,6 +391,7 @@ class PackagingConsistencyTests(unittest.TestCase):
             r"(?m)^[ \t]*-[ \t]+--share=network[ \t]*$",
             r"(?m)^[ \t]*-[ \t]+--talk-name=org\.freedesktop\.secrets[ \t]*$",
             r"(?m)^[ \t]*-[ \t]+--system-talk-name=org\.freedesktop\.login1[ \t]*$",
+            r"(?m)^[ \t]*-[ \t]+--system-talk-name=net\.reactivated\.Fprint[ \t]*$",
             r"(?m)^[ \t]*-[ \t]+--filesystem=~/\.ssh:create[ \t]*$",
             r"(?m)^[ \t]*-[ \t]+--filesystem=~/\.mozilla/native-messaging-hosts:create[ \t]*$",
             r"(?m)^[ \t]*-[ \t]+--filesystem=xdg-config/google-chrome/NativeMessagingHosts:create[ \t]*$",

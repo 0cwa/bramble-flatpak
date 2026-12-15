@@ -14,6 +14,7 @@ finish-args:
   - --talk-name=org.freedesktop.secrets
   - --talk-name=org.kde.StatusNotifierWatcher
   - --system-talk-name=org.freedesktop.login1
+  - --system-talk-name=net.reactivated.Fprint
   - --filesystem=~/.ssh:create
   - --filesystem=~/.mozilla/native-messaging-hosts:create
   - --filesystem=xdg-config/google-chrome/NativeMessagingHosts:create

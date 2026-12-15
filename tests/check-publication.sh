@@ -59,6 +59,7 @@ for required in (
     r"^[ \t]*-[ \t]+--share=network[ \t]*$",
     r"^[ \t]*-[ \t]+--talk-name=org\.freedesktop\.secrets[ \t]*$",
     r"^[ \t]*-[ \t]+--system-talk-name=org\.freedesktop\.login1[ \t]*$",
+    r"^[ \t]*-[ \t]+--system-talk-name=net\.reactivated\.Fprint[ \t]*$",
     r"^[ \t]*-[ \t]+--filesystem=~/\.ssh:create[ \t]*$",
     r"^[ \t]*-[ \t]+--filesystem=~/\.mozilla/native-messaging-hosts:create[ \t]*$",
     r"^[ \t]*-[ \t]+--filesystem=xdg-config/google-chrome/NativeMessagingHosts:create[ \t]*$",
@@ -143,6 +144,7 @@ metadata_path, listing_path, ref = sys.argv[1:4]
 arch = ref.split("/")[2]
 
 cp = configparser.ConfigParser()
+cp.optionxform = str
 cp.read(metadata_path, encoding="utf-8")
 
 assert cp.get("Application", "name") == "io.github._0cwa.Bramble"
@@ -180,6 +182,9 @@ assert cp.get("Session Bus Policy", "org.freedesktop.secrets", fallback="") == "
 )
 assert cp.get("System Bus Policy", "org.freedesktop.login1", fallback="") == "talk", (
     "Missing System Bus Policy org.freedesktop.login1=talk in bundle metadata"
+)
+assert cp.get("System Bus Policy", "net.reactivated.Fprint", fallback="") == "talk", (
+    "Missing System Bus Policy net.reactivated.Fprint=talk in bundle metadata"
 )
 
 listing = Path(listing_path).read_text(encoding="utf-8")
