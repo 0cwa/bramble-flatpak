@@ -26,6 +26,16 @@ def replace_once(path: Path, before: str, after: str) -> None:
 	path.write_text(text.replace(before, after, 1))
 
 
+def append_once(path: Path, block: str) -> None:
+	"""Append a block to a file unless it is already there."""
+	text = path.read_text()
+	if block in text:
+		raise SystemExit(f"block already present in {path}")
+	if not text.endswith("\n"):
+		text += "\n"
+	path.write_text(text + block)
+
+
 def replace_regex_once(path: Path, pattern: str, replacement: str, *, flags: int = 0) -> None:
 	"""Replace an exact single regex match in a file, failing fast on drift."""
 	text = path.read_text()
@@ -432,12 +442,14 @@ def apply(root: Path, *, app_id: str = APP_ID) -> None:
 		'            use std::os::unix::io::AsRawFd;\n'
 		'            let dir_file = std::fs::File::open(&dir).ok()?;\n'
 		'            let proc_path = format!("/proc/self/fd/{}/.bramble.sock", dir_file.as_raw_fd());\n'
-		'            std::os::unix::net::UnixStream::connect(&proc_path).ok()\n'
+		'            let stream = std::os::unix::net::UnixStream::connect(&proc_path).ok()?;\n'
+		'            Some((stream, dir))\n'
 		'        });\n'
 		'    #[cfg(not(all(target_os = "linux", feature = "flatpak")))]\n'
-		'    let sibling_socket: Option<ipc::Stream> = None;\n\n'
-		'    let socket = if let Some(s) = sibling_socket {\n'
-		'        s\n'
+		'    let sibling_socket: Option<(ipc::Stream, std::path::PathBuf)> = None;\n\n'
+		'    // `root` stays in scope: later upstream checks name it in their messages.\n'
+		'    let (socket, root) = if let Some(found) = sibling_socket {\n'
+		'        found\n'
 		'    } else {\n'
 		'        let Some(root) = ipc::client_root() else {\n'
 		'            eprintln!("bramble-proxy: unsupported platform");\n'
@@ -450,7 +462,7 @@ def apply(root: Path, *, app_id: str = APP_ID) -> None:
 		'            report_unavailable();\n'
 		'            return ExitCode::FAILURE;\n'
 		'        };\n'
-		'        socket\n'
+		'        (socket, root)\n'
 		'    };',
 	)
 	replace_once(
@@ -470,15 +482,16 @@ def apply(root: Path, *, app_id: str = APP_ID) -> None:
 	)
 	replace_once(
 		lifetime,
-		"    builder.build(app)?;\n    Ok(())\n}",
+		"    builder.build(app)?;\n",
 		'    #[cfg(feature = "flatpak")]\n'
 		"    if let Some(dir) = flatpak_tray_icon_dir(app) {\n"
 		"        builder = builder.temp_dir_path(dir);\n"
 		"    }\n\n"
-		"    builder.build(app)?;\n"
-		"    Ok(())\n"
-		"}\n\n"
-		'#[cfg(feature = "flatpak")]\n'
+		"    builder.build(app)?;\n",
+	)
+	append_once(
+		lifetime,
+		'\n#[cfg(feature = "flatpak")]\n'
 		"fn flatpak_tray_icon_dir(app: &AppHandle) -> Option<std::path::PathBuf> {\n"
 		"    let dir = match (\n"
 		'        std::env::var_os("XDG_RUNTIME_DIR"),\n'
@@ -498,7 +511,7 @@ def apply(root: Path, *, app_id: str = APP_ID) -> None:
 		"    };\n"
 		"    std::fs::create_dir_all(&dir).ok()?;\n"
 		"    Some(dir)\n"
-		"}",
+		"}\n",
 	)
 
 

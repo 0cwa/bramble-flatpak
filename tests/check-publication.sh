@@ -58,6 +58,7 @@ for forbidden in ("--filesystem=home", "--filesystem=host", "--filesystem=host-o
 for required in (
     r"^[ \t]*-[ \t]+--share=network[ \t]*$",
     r"^[ \t]*-[ \t]+--talk-name=org\.freedesktop\.secrets[ \t]*$",
+    r"^[ \t]*-[ \t]+--system-talk-name=org\.freedesktop\.login1[ \t]*$",
     r"^[ \t]*-[ \t]+--filesystem=~/\.ssh:create[ \t]*$",
     r"^[ \t]*-[ \t]+--filesystem=~/\.mozilla/native-messaging-hosts:create[ \t]*$",
     r"^[ \t]*-[ \t]+--filesystem=xdg-config/google-chrome/NativeMessagingHosts:create[ \t]*$",
@@ -176,6 +177,9 @@ for expected_fs in (
 
 assert cp.get("Session Bus Policy", "org.freedesktop.secrets", fallback="") == "talk", (
     "Missing Session Bus Policy org.freedesktop.secrets=talk in bundle metadata"
+)
+assert cp.get("System Bus Policy", "org.freedesktop.login1", fallback="") == "talk", (
+    "Missing System Bus Policy org.freedesktop.login1=talk in bundle metadata"
 )
 
 listing = Path(listing_path).read_text(encoding="utf-8")
