@@ -437,6 +437,9 @@ class PackagingConsistencyTests(unittest.TestCase):
                 '#[cfg(desktop)]\nmod update_log;\n#[cfg(desktop)]\nmod updates;\n'
                 'fn f() {\n'
                 '    !cfg!(target_os = "linux") || std::env::var_os("APPIMAGE").is_some();\n'
+                '    let builder = builder\n'
+                '        .plugin(tauri_plugin_clipboard_manager::init())\n'
+                '        .plugin(tauri_plugin_dialog::init());\n'
                 '#[cfg(not(target_os = "macos"))]\n    let builder = builder.plugin(autostart::plugin());\n'
                 'if autostart::launched_hidden() {}\n'
                 '            #[cfg(desktop)]\n            {\n                app.handle()\n                    .plugin(tauri_plugin_updater::Builder::new().build())?;\n            }\n'
@@ -519,6 +522,18 @@ class PackagingConsistencyTests(unittest.TestCase):
                 '}\n',
                 encoding="utf-8",
             )
+            (src / "clients/desktop/src-tauri/src/index_store.rs").write_text(
+                'use tauri::AppHandle;\n'
+                'use tauri_plugin_clipboard_manager::ClipboardExt;\n'
+                'fn copy_for_a_while(app: &AppHandle, text: String) -> Result<(), String> {\n'
+                '    app.clipboard()\n'
+                '        .write_text(text)\n'
+                '        .map_err(|e| format!("clipboard: {e}"))?;\n'
+                '            let _ = handle.clipboard().clear();\n'
+                '    Ok(())\n'
+                '}\n',
+                encoding="utf-8",
+            )
             subprocess.run([sys.executable, str(ROOT / "patches/apply.py"), str(src)], check=True)
             self.assertIn(
                 '"identifier": "io.github._0cwa.Bramble"',
@@ -556,6 +571,31 @@ class PackagingConsistencyTests(unittest.TestCase):
             self.assertIn("builder = builder.temp_dir_path(dir);", patched_lifetime)
             self.assertIn("fn flatpak_tray_icon_dir(app: &AppHandle)", patched_lifetime)
             self.assertIn('std::env::var_os("FLATPAK_ID")', patched_lifetime)
+            patched_lib = (src / "clients/desktop/src-tauri/src/lib.rs").read_text(encoding="utf-8")
+            self.assertIn("mod flatpak_clipboard;", patched_lib)
+            self.assertIn("builder.plugin(flatpak_clipboard::plugin())", patched_lib)
+            self.assertIn(
+                '#[cfg(not(all(target_os = "linux", feature = "flatpak")))]\n'
+                '    let builder = builder.plugin(tauri_plugin_clipboard_manager::init());',
+                patched_lib,
+            )
+            patched_index = (src / "clients/desktop/src-tauri/src/index_store.rs").read_text(encoding="utf-8")
+            self.assertIn(
+                '#[cfg(not(all(target_os = "linux", feature = "flatpak")))]\n'
+                'use tauri_plugin_clipboard_manager::ClipboardExt;',
+                patched_index,
+            )
+            self.assertIn("crate::flatpak_clipboard::write_text(app, text)", patched_index)
+            self.assertIn("crate::flatpak_clipboard::clear(&handle)", patched_index)
+            clipboard_rs = (src / "clients/desktop/src-tauri/src/flatpak_clipboard.rs").read_text(encoding="utf-8")
+            self.assertIn('tauri::plugin::Builder::new("clipboard-manager")', clipboard_rs)
+            self.assertIn("commands::write_text,", clipboard_rs)
+            self.assertIn("commands::write_secret,", clipboard_rs)
+            self.assertIn("commands::read_text,", clipboard_rs)
+            self.assertIn("commands::clear,", clipboard_rs)
+            self.assertIn("gtk_clipboard_set_text", clipboard_rs)
+            self.assertIn("gtk_clipboard_request_text", clipboard_rs)
+            self.assertIn("gtk_clipboard_clear", clipboard_rs)
 
 
 if __name__ == "__main__":

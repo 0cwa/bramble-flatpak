@@ -71,6 +71,8 @@ def apply(root: Path, *, app_id: str = APP_ID) -> None:
 	proxy = root / "clients/desktop/src-tauri/src/bin/proxy.rs"
 	socket_addr = root / "clients/desktop/src-tauri/src/socket_addr.rs"
 	lifetime = root / "clients/desktop/src-tauri/src/lifetime.rs"
+	index_store = root / "clients/desktop/src-tauri/src/index_store.rs"
+	flatpak_clipboard = root / "clients/desktop/src-tauri/src/flatpak_clipboard.rs"
 	tauri = root / "clients/desktop/src-tauri/tauri.conf.json"
 	capabilities = root / "clients/desktop/src-tauri/capabilities/default.json"
 
@@ -96,6 +98,8 @@ def apply(root: Path, *, app_id: str = APP_ID) -> None:
 		"mod autostart;",
 		'#[cfg(not(feature = "flatpak"))]\n'
 		"mod autostart;\n"
+		'#[cfg(all(target_os = "linux", feature = "flatpak"))]\n'
+		"mod flatpak_clipboard;\n"
 		'#[cfg(feature = "flatpak")]\n'
 		"mod autostart {\n"
 		'\tpub const HIDDEN_FLAG: &str = "--hidden";\n\n'
@@ -124,6 +128,224 @@ def apply(root: Path, *, app_id: str = APP_ID) -> None:
 		lib,
 		'    !cfg!(target_os = "linux") || std::env::var_os("APPIMAGE").is_some()',
 		'    !cfg!(feature = "flatpak") && (!cfg!(target_os = "linux") || std::env::var_os("APPIMAGE").is_some())',
+	)
+	replace_once(
+		lib,
+		'    let builder = builder\n'
+		'        .plugin(tauri_plugin_clipboard_manager::init())',
+		'    #[cfg(all(target_os = "linux", feature = "flatpak"))]\n'
+		'    let builder = builder.plugin(flatpak_clipboard::plugin());\n'
+		'    #[cfg(not(all(target_os = "linux", feature = "flatpak")))]\n'
+		'    let builder = builder.plugin(tauri_plugin_clipboard_manager::init());\n'
+		'    let builder = builder',
+	)
+	replace_once(
+		index_store,
+		"use tauri_plugin_clipboard_manager::ClipboardExt;",
+		'#[cfg(not(all(target_os = "linux", feature = "flatpak")))]\n'
+		"use tauri_plugin_clipboard_manager::ClipboardExt;",
+	)
+	replace_once(
+		index_store,
+		'    app.clipboard()\n'
+		'        .write_text(text)\n'
+		'        .map_err(|e| format!("clipboard: {e}"))?;',
+		'    #[cfg(all(target_os = "linux", feature = "flatpak"))]\n'
+		'    crate::flatpak_clipboard::write_text(app, text)\n'
+		'        .map_err(|e| format!("clipboard: {e}"))?;\n'
+		'    #[cfg(not(all(target_os = "linux", feature = "flatpak")))]\n'
+		'    app.clipboard()\n'
+		'        .write_text(text)\n'
+		'        .map_err(|e| format!("clipboard: {e}"))?;',
+	)
+	replace_once(
+		index_store,
+		"            let _ = handle.clipboard().clear();",
+		'            #[cfg(all(target_os = "linux", feature = "flatpak"))]\n'
+		"            let _ = crate::flatpak_clipboard::clear(&handle);\n"
+		'            #[cfg(not(all(target_os = "linux", feature = "flatpak")))]\n'
+		"            let _ = handle.clipboard().clear();",
+	)
+	if flatpak_clipboard.exists():
+		raise SystemExit(f"unexpected existing file: {flatpak_clipboard}")
+	flatpak_clipboard.write_text(
+		'//! GTK3 clipboard backend for Flatpak on Linux.\n'
+		'//!\n'
+		'//! `tauri-plugin-clipboard-manager` uses `arboard` (`wl-clipboard-rs` + `x11rb`), which\n'
+		'//! requires privileged Wayland data-control protocols withheld from Flatpak sandboxes\n'
+		'//! and then falls back to X11 (unavailable under `--socket=fallback-x11` on Wayland).\n'
+		'//! GTK3\'s `GtkClipboard` uses the standard unprivileged `wl_data_device` protocol on\n'
+		'//! the app\'s own Wayland connection (and X11 when running under X11).\n'
+		'\n'
+		'use std::ffi::{c_char, c_int, c_void, CStr};\n'
+		'use std::sync::{mpsc, OnceLock};\n'
+		'use std::thread::ThreadId;\n'
+		'use tauri::{AppHandle, Runtime};\n'
+		'\n'
+		'static MAIN_THREAD: OnceLock<ThreadId> = OnceLock::new();\n'
+		'\n'
+		'type GtkClipboardTextReceivedFunc =\n'
+		'    extern "C" fn(clipboard: *mut c_void, text: *const c_char, user_data: *mut c_void);\n'
+		'\n'
+		'#[link(name = "glib-2.0")]\n'
+		'extern "C" {\n'
+		'    fn g_main_context_default() -> *mut c_void;\n'
+		'    fn g_main_context_is_owner(context: *mut c_void) -> c_int;\n'
+		'}\n'
+		'\n'
+		'#[link(name = "gdk-3")]\n'
+		'extern "C" {\n'
+		'    fn gdk_display_get_default() -> *mut c_void;\n'
+		'}\n'
+		'\n'
+		'#[link(name = "gtk-3")]\n'
+		'extern "C" {\n'
+		'    fn gtk_clipboard_get_default(display: *mut c_void) -> *mut c_void;\n'
+		'    fn gtk_clipboard_set_text(clipboard: *mut c_void, text: *const c_char, len: c_int);\n'
+		'    fn gtk_clipboard_clear(clipboard: *mut c_void);\n'
+		'    fn gtk_clipboard_request_text(\n'
+		'        clipboard: *mut c_void,\n'
+		'        callback: GtkClipboardTextReceivedFunc,\n'
+		'        user_data: *mut c_void,\n'
+		'    );\n'
+		'}\n'
+		'\n'
+		'fn default_clipboard() -> Result<*mut c_void, String> {\n'
+		'    let display = unsafe { gdk_display_get_default() };\n'
+		'    if display.is_null() {\n'
+		'        return Err("no default GDK display".into());\n'
+		'    }\n'
+		'    let clipboard = unsafe { gtk_clipboard_get_default(display) };\n'
+		'    if clipboard.is_null() {\n'
+		'        return Err("no default GTK clipboard".into());\n'
+		'    }\n'
+		'    Ok(clipboard)\n'
+		'}\n'
+		'\n'
+		'fn is_main_thread() -> bool {\n'
+		'    if let Some(&main_id) = MAIN_THREAD.get() {\n'
+		'        if std::thread::current().id() == main_id {\n'
+		'            return true;\n'
+		'        }\n'
+		'    }\n'
+		'    unsafe { g_main_context_is_owner(g_main_context_default()) != 0 }\n'
+		'}\n'
+		'\n'
+		'fn run_on_gtk_main<R, T, F>(app: &AppHandle<R>, f: F) -> Result<T, String>\n'
+		'where\n'
+		'    R: Runtime,\n'
+		'    T: Send + \'static,\n'
+		'    F: FnOnce() -> Result<T, String> + Send + \'static,\n'
+		'{\n'
+		'    if is_main_thread() {\n'
+		'        return f();\n'
+		'    }\n'
+		'    let (tx, rx) = mpsc::sync_channel(1);\n'
+		'    app.run_on_main_thread(move || {\n'
+		'        let _ = tx.send(f());\n'
+		'    })\n'
+		'    .map_err(|e| format!("failed to dispatch clipboard operation: {e}"))?;\n'
+		'    rx.recv()\n'
+		'        .map_err(|_| "clipboard main-thread task did not complete".to_string())?\n'
+		'}\n'
+		'\n'
+		'pub fn write_text<R: Runtime>(app: &AppHandle<R>, text: String) -> Result<(), String> {\n'
+		'    let len = c_int::try_from(text.len()).map_err(|_| "clipboard text too large".to_string())?;\n'
+		'    run_on_gtk_main(app, move || {\n'
+		'        let clipboard = default_clipboard()?;\n'
+		'        let ptr = if text.is_empty() {\n'
+		'            b"\\0".as_ptr().cast::<c_char>()\n'
+		'        } else {\n'
+		'            text.as_ptr().cast::<c_char>()\n'
+		'        };\n'
+		'        unsafe {\n'
+		'            gtk_clipboard_set_text(clipboard, ptr, len);\n'
+		'        }\n'
+		'        Ok(())\n'
+		'    })\n'
+		'}\n'
+		'\n'
+		'extern "C" fn on_text_received(\n'
+		'    _clipboard: *mut c_void,\n'
+		'    text: *const c_char,\n'
+		'    user_data: *mut c_void,\n'
+		') {\n'
+		'    let tx = unsafe { Box::from_raw(user_data.cast::<tokio::sync::oneshot::Sender<Result<String, String>>>()) };\n'
+		'    let result = if text.is_null() {\n'
+		'        Err("clipboard is empty".into())\n'
+		'    } else {\n'
+		'        Ok(unsafe { CStr::from_ptr(text) }.to_string_lossy().into_owned())\n'
+		'    };\n'
+		'    let _ = tx.send(result);\n'
+		'}\n'
+		'\n'
+		'pub async fn read_text<R: Runtime>(app: &AppHandle<R>) -> Result<String, String> {\n'
+		'    let (tx, rx) = tokio::sync::oneshot::channel::<Result<String, String>>();\n'
+		'    run_on_gtk_main(app, move || {\n'
+		'        let clipboard = default_clipboard()?;\n'
+		'        let user_data = Box::into_raw(Box::new(tx)).cast::<c_void>();\n'
+		'        unsafe {\n'
+		'            gtk_clipboard_request_text(clipboard, on_text_received, user_data);\n'
+		'        }\n'
+		'        Ok(())\n'
+		'    })?;\n'
+		'    rx.await\n'
+		'        .map_err(|_| "clipboard read cancelled".to_string())?\n'
+		'}\n'
+		'\n'
+		'pub fn clear<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {\n'
+		'    run_on_gtk_main(app, || {\n'
+		'        let clipboard = default_clipboard()?;\n'
+		'        unsafe {\n'
+		'            gtk_clipboard_clear(clipboard);\n'
+		'        }\n'
+		'        Ok(())\n'
+		'    })\n'
+		'}\n'
+		'\n'
+		'mod commands {\n'
+		'    use tauri::{AppHandle, Runtime};\n'
+		'\n'
+		'    #[tauri::command]\n'
+		'    pub fn write_text<R: Runtime>(\n'
+		'        app: AppHandle<R>,\n'
+		'        text: String,\n'
+		'        #[allow(unused_variables)] label: Option<String>,\n'
+		'    ) -> Result<(), String> {\n'
+		'        super::write_text(&app, text)\n'
+		'    }\n'
+		'\n'
+		'    #[tauri::command]\n'
+		'    pub fn write_secret<R: Runtime>(app: AppHandle<R>, text: String) -> Result<(), String> {\n'
+		'        super::write_text(&app, text)\n'
+		'    }\n'
+		'\n'
+		'    #[tauri::command]\n'
+		'    pub async fn read_text<R: Runtime>(app: AppHandle<R>) -> Result<String, String> {\n'
+		'        super::read_text(&app).await\n'
+		'    }\n'
+		'\n'
+		'    #[tauri::command]\n'
+		'    pub fn clear<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {\n'
+		'        super::clear(&app)\n'
+		'    }\n'
+		'}\n'
+		'\n'
+		'pub fn plugin<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {\n'
+		'    tauri::plugin::Builder::new("clipboard-manager")\n'
+		'        .setup(|_app, _api| {\n'
+		'            let _ = MAIN_THREAD.set(std::thread::current().id());\n'
+		'            Ok(())\n'
+		'        })\n'
+		'        .invoke_handler(tauri::generate_handler![\n'
+		'            commands::write_text,\n'
+		'            commands::write_secret,\n'
+		'            commands::read_text,\n'
+		'            commands::clear,\n'
+		'        ])\n'
+		'        .build()\n'
+		'}\n',
+		encoding="utf-8",
 	)
 	replace_once(
 		lib,
