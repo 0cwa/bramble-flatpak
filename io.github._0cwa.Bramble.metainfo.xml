@@ -2,27 +2,41 @@
 <component type="desktop-application">
   <id>io.github._0cwa.Bramble</id>
   <name>Bramble</name>
-  <summary>Offline-first password manager (unofficial community build)</summary>
+  <summary>Offline-first password manager</summary>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-3.0-only</project_license>
-  <developer id="io.github._0cwa">
-    <name>Community contributors (0cwa)</name>
+  <developer id="sh.bramble">
+    <name>Bramble contributors</name>
   </developer>
   <description>
-    <p>
-      Bramble is an offline-first password manager with locally encrypted vaults. There is no account and no central server holding your passwords or vault data.
-    </p>
-    <p>
-      This is an unofficial community-maintained Flatpak build packaged under the application ID io.github._0cwa.Bramble. Updates are managed through Flatpak, with scoped permissions for multi-device sync, Secret Service credential storage, and browser extension pairing (and no broad home or host filesystem access).
-    </p>
-    <p>
-      Please report Flatpak packaging issues to the 0cwa/bramble-flatpak repository rather than upstream Bramble.
-    </p>
+    <p>Bramble keeps your passwords encrypted on your own devices. There is no account, and no central server holds your vault.</p>
+    <ul>
+      <li>Store logins, payment cards, secure notes and SSH keys</li>
+      <li>Sync your devices directly with each other, end-to-end encrypted</li>
+      <li>Generate strong passwords and two-factor codes</li>
+      <li>Fill logins and passkeys with the browser extension</li>
+      <li>Back up on a schedule to S3, WebDAV, Google Drive or Dropbox</li>
+    </ul>
+    <p>This is an unofficial community build.</p>
   </description>
   <launchable type="desktop-id">io.github._0cwa.Bramble.desktop</launchable>
   <url type="homepage">https://bramble.sh</url>
   <url type="bugtracker">https://github.com/0cwa/bramble-flatpak/issues</url>
-  <url type="vcs-browser">https://github.com/0cwa/bramble-flatpak</url>
+  <url type="vcs-browser">https://github.com/bramble-sh/bramble</url>
+  <screenshots>
+    <screenshot type="default">
+      <caption>Browse and search a vault</caption>
+      <image>https://0cwa.github.io/flatpaks/screenshots/io.github._0cwa.Bramble/vault.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Generate strong passwords</caption>
+      <image>https://0cwa.github.io/flatpaks/screenshots/io.github._0cwa.Bramble/generator.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Keep separate vaults</caption>
+      <image>https://0cwa.github.io/flatpaks/screenshots/io.github._0cwa.Bramble/vaults.png</image>
+    </screenshot>
+  </screenshots>
   <supports>
     <control>pointing</control>
     <control>keyboard</control>
@@ -31,11 +45,6 @@
   <releases>
     <release version="0.27.0" date="2026-12-15"/>
     <release version="0.26.1" date="2026-12-12"/>
-    <release version="0.25.1" date="2026-12-05">
-      <url type="details">https://github.com/bramble-sh/bramble/releases/tag/0.25.1-desktop</url>
-      <description>
-        <p>Initial unofficial community Flatpak release tracking upstream Bramble 0.25.1-desktop with x86_64 and aarch64 support.</p>
-      </description>
-    </release>
+    <release version="0.25.1" date="2026-12-05"/>
   </releases>
 </component>
