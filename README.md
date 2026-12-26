@@ -11,17 +11,56 @@
 > - **Flatpak, sandbox, or packaging issues:** report to [`0cwa/bramble-flatpak/issues`](https://github.com/0cwa/bramble-flatpak/issues).
 > - **Upstream Bramble application bugs:** report to [`bramble-sh/bramble`](https://github.com/bramble-sh/bramble).
 
-## What this package builds
+## How this Flatpak is configured
 
-The Flatpak builds Bramble's desktop client from the pinned upstream commit in `bramble-release.json`, with downstream adaptations in `patches/apply.py`:
+### Base and changes from upstream
 
-- **Flatpak-managed updates:** Bramble's built-in self-updater (`tauri-plugin-updater` / `sigsum`) and login autostart (`tauri-plugin-autostart`) are compiled out via the `flatpak` Cargo feature so Flatpak manages application updates cleanly.
-- **Scoped vault sandbox with sync, SSH agent, and browser pairing:** The manifest (`io.github._0cwa.Bramble.yml`) omits `--filesystem=home` and `--filesystem=host`. Bramble runs with network access (`--share=network`, for multi-device vault sync, cloud backups, and email aliases), Wayland (`fallback-x11`), DRI, IPC, Secret Service credential store access (`org.freedesktop.secrets`), status notifier integration, logind and fprintd on the system bus (`org.freedesktop.login1` and `net.reactivated.Fprint`, so Bramble can lock when the screen locks, another user takes the screen, or the computer sleeps, and support session-only fingerprint quick unlock once upstream releases it), `~/.ssh:create` (for Bramble's built-in SSH agent config under `~/.ssh/bramble/`, one-click `Include` setup in `~/.ssh/config`, and `known_hosts` server labels), targeted browser native-messaging host directories (`~/.mozilla/native-messaging-hosts:create`, native Chromium `NativeMessagingHosts:create`, and Flatpak browser `NativeMessagingHosts` / `native-messaging-hosts` directories for Chrome, Chromium, Brave, Edge, Vivaldi, Opera, LibreWolf, Firefox, Zen, Floorp, and Waterfox) for pairing with the Bramble browser extension, and app-private storage under `~/.var/app/io.github._0cwa.Bramble`. For Flatpak-packaged browsers, Bramble places a standalone `.bramble-proxy` binary and owner-only `.bramble.sock` listener directly inside each browser's native-messaging directory so extension pairing works across Flatpak sandboxes without browser overrides or WebExtensions portal support.
-- **Optional offline-only mode:** If you want to restrict Bramble to offline-only use, revoke network access per user and restart the app:
+- Built from the pinned upstream desktop commit in `bramble-release.json` on GNOME `51` (`org.gnome.Platform` / `org.gnome.Sdk`) with `org.freedesktop.Sdk.Extension.rust-stable//26.08` for `x86_64` and `aarch64`, compiling out the self-updater and login autostart so updates arrive through Flatpak.
+- Uses the `io.github._0cwa.Bramble` app ID for desktop integration and app data storage so this community package stays separate from upstream installs.
+- Replaces `tauri-plugin-clipboard-manager` with a GTK3 clipboard backend so copying and pasting work natively on Wayland without privileged data-control protocols.
+- Bundles `libayatana-appindicator` (and its tray dependencies) and writes temporary tray icon files under the app's runtime directory (falling back to cache) so the status icon appears on host panels.
+- Bridges browser-extension pairing for native browsers (including Trivalent) and Flatpak-packaged browsers without browser overrides or WebExtensions portal support. Maintainer-level patch and build details live in [`docs/packaging-changes.md`](docs/packaging-changes.md).
 
-  ```bash
-  flatpak override --user --unshare=network io.github._0cwa.Bramble
-  ```
+### Default permissions
+
+These are all 32 `finish-args` entries in `io.github._0cwa.Bramble.yml`:
+
+| Permission | Why |
+|---|---|
+| `--share=ipc` | Shared memory for X11/GTK rendering |
+| `--share=network` | Multi-device vault sync, cloud backups, and email aliases |
+| `--socket=wayland` | Native Wayland display |
+| `--socket=fallback-x11` | X11 display when no Wayland session is available |
+| `--device=dri` | GPU rendering |
+| `--talk-name=org.freedesktop.secrets` | Secret Service credential store access |
+| `--talk-name=org.kde.StatusNotifierWatcher` | System tray / status notifier integration |
+| `--system-talk-name=org.freedesktop.login1` | Locks Bramble when the screen locks, another user switches in, or the system sleeps |
+| `--system-talk-name=net.reactivated.Fprint` | Session-only fingerprint quick unlock via `fprintd` once upstream Bramble releases it |
+| `--filesystem=~/.ssh:create` | Bramble's built-in SSH agent config under `~/.ssh/bramble/`, one-click `Include` setup in `~/.ssh/config`, and `known_hosts` server labels |
+| `--filesystem=~/.mozilla/native-messaging-hosts:create` | Native Firefox native-messaging host manifest for browser-extension pairing |
+| `--filesystem=xdg-config/google-chrome/NativeMessagingHosts:create`, `xdg-config/google-chrome-beta/NativeMessagingHosts:create`, `xdg-config/google-chrome-unstable/NativeMessagingHosts:create`, `xdg-config/chromium/NativeMessagingHosts:create`, `xdg-config/BraveSoftware/Brave-Browser/NativeMessagingHosts:create`, `xdg-config/BraveSoftware/Brave-Browser-Beta/NativeMessagingHosts:create`, `xdg-config/microsoft-edge/NativeMessagingHosts:create`, `xdg-config/vivaldi/NativeMessagingHosts:create`, `xdg-config/opera/NativeMessagingHosts:create`, `xdg-config/trivalent/NativeMessagingHosts:create` | Native Chromium-family browser native-messaging host directories (Chrome, Chrome Beta, Chrome Unstable, Chromium, Brave, Brave Beta, Edge, Vivaldi, Opera, Trivalent) |
+| `--filesystem=~/.var/app/com.google.Chrome/config/google-chrome/NativeMessagingHosts:create`, `~/.var/app/org.chromium.Chromium/config/chromium/NativeMessagingHosts:create`, `~/.var/app/com.brave.Browser/config/BraveSoftware/Brave-Browser/NativeMessagingHosts:create`, `~/.var/app/com.microsoft.Edge/config/microsoft-edge/NativeMessagingHosts:create`, `~/.var/app/com.vivaldi.Vivaldi/config/vivaldi/NativeMessagingHosts:create`, `~/.var/app/com.opera.Opera/config/opera/NativeMessagingHosts:create` | Flatpak Chromium-family browser native-messaging directories (places `.bramble-proxy` and an owner-only `.bramble.sock` inside each mounted directory) |
+| `--filesystem=~/.var/app/io.gitlab.librewolf-community/.librewolf/native-messaging-hosts:create`, `~/.var/app/org.mozilla.firefox/.mozilla/native-messaging-hosts:create`, `~/.var/app/app.zen_browser.zen/.zen/native-messaging-hosts:create`, `~/.var/app/one.ablaze.floorp/.floorp/native-messaging-hosts:create`, `~/.var/app/net.waterfox.waterfox/.waterfox/native-messaging-hosts:create` | Flatpak Firefox-family browser native-messaging directories (LibreWolf, Firefox, Zen, Floorp, Waterfox; places `.bramble-proxy` and an owner-only `.bramble.sock` inside each mounted directory) |
+
+### Left out by default
+
+| Omitted or optional | Details / how to change |
+|---|---|
+| Broad home and host filesystems (`home`, `host`, `host-os`, `host-etc`) | Intentionally excluded and blocked by `tests/check-publication.sh` |
+| Built-in self-updater and login autostart | Compiled out via the `flatpak` Cargo feature; use Flatpak updates ([Installation and automatic updates](#installation-and-automatic-updates)) and your desktop environment's startup settings |
+| Host command execution and agent sockets (`org.freedesktop.Flatpak`, `ssh-auth`, `gpg-agent`) | Not granted; Bramble manages its own SSH agent config under `~/.ssh/bramble/` |
+| Broad device access, audio, and other D-Bus services (`--device=all`, PulseAudio) | Not granted; only `--device=dri` and the four D-Bus names above are allowed |
+| Offline-only mode (optional restriction) | Network access is on by default; run `flatpak override --user --unshare=network io.github._0cwa.Bramble` and restart to restrict Bramble to offline-only use |
+
+### Where data is stored
+
+- App-private state stays under `~/.var/app/io.github._0cwa.Bramble/` (using `io.github._0cwa.Bramble` as the app data directory name). Temporary tray icon files use `$XDG_RUNTIME_DIR/app/io.github._0cwa.Bramble/tray-icon` (falling back to the app cache directory's `tray-icon/`).
+- Host-side writes are limited to `~/.ssh` and the mounted browser native-messaging directories listed above (see [Default permissions](#default-permissions)).
+
+### How it is updated
+
+- **Application:** Installed from the signed GitHub Pages repo (`https://0cwa.github.io/bramble-flatpak/`) and updated with `flatpak update --user io.github._0cwa.Bramble`. An hourly workflow checks stable `*-desktop` releases from `bramble-sh/bramble`, verifies `x86_64` and `aarch64` candidate bundles, pushes to `main` and tags `bramble-v<version>`, then triggers release and opted-in Pages publishing (see [Installation and automatic updates](#installation-and-automatic-updates) and [CI and automatic update publishing](#ci-and-automatic-update-publishing)).
+- **Build-time tools and tray libraries:** `pnpm` updates automatically when upstream `package.json` changes `packageManager`; Node.js `24` and the bundled tray libraries are pinned manually in `io.github._0cwa.Bramble.yml`. Build tools (`node`, `pnpm`, `intltool`) are stripped from the finished Flatpak.
 
 ## Installation and automatic updates
 
@@ -103,11 +142,11 @@ FLATPAK_BUILDER="flatpak run org.flatpak.Builder" just build
 
 `just build` runs plain `flatpak-builder` unless `FLATPAK_BUILDER` is set, so a host with a native `flatpak-builder` can omit the variable.
 
-To build completely offline from an existing local Bramble Git checkout and prefilled caches, pass `--repo` / `--offline` to `prepare.py` (for example `python3 prepare.py --repo "$HOME/Dev/bramble" --offline`), then run `flatpak-builder` or `just` targets.
+To build completely offline from an existing local Bramble Git checkout and prefilled caches (a populated Cargo cache plus matching `pnpm` or `--pnpm-tarball`), pass `--repo` / `--offline` to `prepare.py` (for example `python3 prepare.py --repo "$HOME/Dev/bramble" --offline`), then run `flatpak-builder` or `just` targets.
 
 ## GitHub Pages publishing setup
 
-The `Publish Flatpak Repository to GitHub Pages` workflow builds unsigned `x86_64` and `aarch64` OSTree repositories in separate unprivileged jobs, transfers each as a short-lived artifact (`bramble-ostree-x86_64` and `bramble-ostree-aarch64`), and uses a separate trusted `aggregate` job to validate, sign, and publish only the exact application refs. It generates `bramble.flatpakrepo`, `bramble.flatpakref`, `bramble.gpg`, `bramble-icon.png`, and `index.html` under the Pages site.
+The `Publish Flatpak Repository to GitHub Pages` workflow builds unsigned `x86_64` and `aarch64` OSTree repositories in separate unprivileged jobs, transfers each as a short-lived artifact (`bramble-ostree-x86_64` and `bramble-ostree-aarch64`), and uses a separate trusted `aggregate` job to validate, sign, and publish only the exact application refs. It generates `repo/`, `bramble.flatpakrepo`, `bramble.flatpakref`, `bramble.gpg`, `bramble-icon.png`, and `index.html` under the Pages site.
 
 Before the first publish:
 
@@ -125,7 +164,7 @@ The workflow keeps branch-scoped Actions caches for each architecture's unsigned
 
 ## CI and automatic update publishing
 
-- **`Update Bramble` (`.github/workflows/update-bramble.yml`):** Runs hourly (`cron: "23 * * * *"`) and on manual dispatch. `scripts/update-bramble.py` queries `bramble-sh/bramble` releases, filters out drafts, prereleases, and non-desktop tags (`*-chromium`, `*-firefox`, `*-android`), selects the highest stable `*-desktop` semver release, resolves the exact 40-character commit SHA from the Git tag, checks `packageManager` (`pnpm@...`) in `package.json`, and updates `bramble-release.json`, `io.github._0cwa.Bramble.metainfo.xml`, and (when `pnpm` changes) `io.github._0cwa.Bramble.yml`. Any candidate change must pass `tests/check-publication.sh source`, full `x86_64` and `aarch64` Flatpak builds, and `tests/check-publication.sh installed` before `publish` atomically commits to `main` (`--force-with-lease`) and tags `bramble-v<version>`, then reconciles `release.yml`, `build.yml`, and (when `PUBLISH_FLATPAK_REPO=true`) `pages-flatpak-repo.yml`.
+- **`Update Bramble` (`.github/workflows/update-bramble.yml`):** Runs hourly (`cron: "23 * * * *"`) and on manual dispatch. `scripts/update-bramble.py` queries `bramble-sh/bramble` releases, filters out drafts, prereleases, and non-desktop tags (`*-chromium`, `*-firefox`, `*-android`), selects the highest stable `*-desktop` semver release, resolves the exact 40-character commit SHA from the Git tag, checks `packageManager` (`pnpm@...`) in `package.json`, and updates `bramble-release.json`, `io.github._0cwa.Bramble.metainfo.xml`, and (when `pnpm` changes) `io.github._0cwa.Bramble.yml`. Any candidate change must pass `tests/check-publication.sh source`, full `x86_64` and `aarch64` Flatpak builds, and `tests/check-publication.sh installed` before `publish` atomically pushes to `main` (compare-and-swap via `--force-with-lease="refs/heads/main:$BASE_SHA"`, using `--allow-empty` if recreating a missing tag for unchanged inputs) and tags `bramble-v<version>`, then reconciles `release.yml`, `build.yml`, and (when `PUBLISH_FLATPAK_REPO=true`) `pages-flatpak-repo.yml`.
 - **`CI Build Flatpak` (`.github/workflows/build.yml`):** Builds and verifies both `x86_64` and `aarch64` bundles on pushes to `main`, pull requests, and manual dispatches.
 - **`Release Flatpak` (`.github/workflows/release.yml`):** Triggers on `v*` and `bramble-v*` tags (or manual dispatch with `tag`), verifies pinned inputs and both architecture bundles, and publishes `bramble-x86_64.flatpak`, `bramble-aarch64.flatpak`, `.sha256`, `.verification.txt`, and `SHA256SUMS` to the GitHub Release.
 - **`Publish Flatpak Repository to GitHub Pages` (`.github/workflows/pages-flatpak-repo.yml`):** Trust-separated `build` → `aggregate` → `deploy` pipeline publishing signed `x86_64` and `aarch64` OSTree refs to GitHub Pages.
