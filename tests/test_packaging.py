@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import configparser
 import hashlib
 import importlib.util
 import json
@@ -362,15 +363,34 @@ class PackagingConsistencyTests(unittest.TestCase):
         urls = [u.text or "" for u in metainfo.findall("url")]
         self.assertTrue(any("github.com/0cwa/bramble-flatpak/issues" in u for u in urls), urls)
 
+    def assert_desktop_entry(self, text: str) -> None:
+        desktop = configparser.ConfigParser(delimiters=("=",), interpolation=None)
+        desktop.optionxform = str
+        desktop.read_string(text)
+        entry = desktop["Desktop Entry"]
+        self.assertEqual(entry.get("Name"), "Bramble", "[Desktop Entry] Name")
+        self.assertEqual(entry.get("Type"), "Application", "[Desktop Entry] Type")
+        self.assertEqual(entry.get("Icon"), "io.github._0cwa.Bramble", "[Desktop Entry] Icon")
+        command = entry.get("Exec", "").split(maxsplit=1)
+        self.assertEqual(command[0] if command else None, "bramble-desktop", "[Desktop Entry] Exec")
+
+    def test_desktop_entry_checks_main_launcher(self):
+        desktop = (
+            "[Desktop Entry]\nName=Bramble\nType=Application\nActions=Open;\n"
+            "Exec=bramble-desktop %U\nIcon=io.github._0cwa.Bramble\n"
+            "[Desktop Action Open]\nName=Open\n"
+            "Exec=bramble-desktop\nIcon=io.github._0cwa.Bramble\n"
+        )
+        self.assert_desktop_entry(desktop)
+        for key, value in (("Exec", "bramble-desktop"), ("Icon", "io.github._0cwa.Bramble")):
+            with self.subTest(key=key):
+                broken = desktop.replace(f"{key}={value}", f"{key}={value}-old", 1)
+                with self.assertRaisesRegex(AssertionError, rf"\[Desktop Entry\] {key}"):
+                    self.assert_desktop_entry(broken)
+
     def test_desktop_entry_and_icons(self):
         desktop = (ROOT / "io.github._0cwa.Bramble.desktop").read_text(encoding="utf-8")
-        for expected in (
-            "Name=Bramble",
-            "Exec=bramble-desktop",
-            "Icon=io.github._0cwa.Bramble",
-            "Type=Application",
-        ):
-            self.assertIn(expected, desktop)
+        self.assert_desktop_entry(desktop)
 
         for size in (32, 64, 128, 256, 512):
             icon = ROOT / f"icons/hicolor/{size}x{size}/apps/io.github._0cwa.Bramble.png"
