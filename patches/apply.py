@@ -372,12 +372,7 @@ def apply(root: Path, *, app_id: str = APP_ID) -> None:
 		f'        }};\n'
 		f'        Some(base.join(dir_name))',
 	)
-	replace_once(
-		manifest,
-		'    ("Opera", "opera"),\n];',
-		'    ("Opera", "opera"),\n'
-		'    ("Trivalent", "trivalent"),\n'
-		'];\n\n'
+	flatpak_browser_support = (
 		'/// Flatpak-packaged browsers: (display name, host hosts dir relative to HOME,\n'
 		'/// browser-sandbox hosts dir relative to HOME, uses Firefox manifest schema).\n'
 		'#[cfg(all(target_os = "linux", feature = "flatpak"))]\n'
@@ -493,8 +488,37 @@ def apply(root: Path, *, app_id: str = APP_ID) -> None:
 		'        }\n'
 		'    }\n'
 		'    installed\n'
-		'}',
+		'}'
 	)
+	browsers = manifest.with_name("browsers.rs")
+	structured_browser_registry = browsers.exists()
+	if structured_browser_registry:
+		# The 0.31 registry has per-platform paths instead of Linux tuples.
+		replace_once(
+			browsers,
+			'        windows: None,\n    },\n];\n\n/// A browser that reads Firefox',
+			'        windows: None,\n    },\n'
+			'    Chromium {\n'
+			'        name: "Trivalent",\n'
+			'        macos: None,\n'
+			'        linux: Some("trivalent"),\n'
+			'        windows: None,\n'
+			'    },\n];\n\n/// A browser that reads Firefox',
+		)
+		replace_once(
+			manifest,
+			'#[cfg(target_os = "linux")]\nconst FIREFOX_HOSTS: &str = "native-messaging-hosts";',
+			'#[cfg(target_os = "linux")]\nconst FIREFOX_HOSTS: &str = "native-messaging-hosts";\n\n'
+			+ flatpak_browser_support,
+		)
+	else:
+		replace_once(
+			manifest,
+			'    ("Opera", "opera"),\n];',
+			'    ("Opera", "opera"),\n'
+			'    ("Trivalent", "trivalent"),\n];\n\n'
+			+ flatpak_browser_support,
+		)
 	replace_once(
 		manifest,
 		'    let xdg = std::env::var_os("XDG_CONFIG_HOME");',
@@ -543,27 +567,43 @@ def apply(root: Path, *, app_id: str = APP_ID) -> None:
 		'    Some(dest)\n'
 		'}',
 	)
-	replace_once(
-		manifest,
-		'    FIREFOX_FAMILY.iter().any(|dir| home.join(dir).is_dir())\n'
-		'        || config.join("mozilla/firefox").is_dir()',
-		'    FIREFOX_FAMILY.iter().any(|dir| home.join(dir).is_dir())\n'
-		'        || config.join("mozilla/firefox").is_dir()\n'
-		'        || (cfg!(feature = "flatpak") && home.join(FIREFOX_HOSTS).is_dir())',
-	)
-	replace_once(
-		manifest,
-		'                #[cfg(target_os = "macos")]\n'
-		'                if install_orion(Path::new(&home), &proxy) {\n'
-		'                    installed.push("Orion");\n'
-		'                }',
-		'                #[cfg(all(target_os = "linux", feature = "flatpak"))]\n'
-		'                installed.extend(install_flatpak_browsers(Path::new(&home)));\n'
-		'                #[cfg(target_os = "macos")]\n'
-		'                if install_orion(Path::new(&home), &proxy) {\n'
-		'                    installed.push("Orion");\n'
-		'                }',
-	)
+	if structured_browser_registry:
+		replace_once(
+			manifest,
+			'        .any(|dir| dir.is_dir());\n    if !present {',
+			'        .any(|dir| dir.is_dir())\n'
+			'        || (cfg!(feature = "flatpak") && home.join(FIREFOX_HOSTS).is_dir());\n'
+			'    if !present {',
+		)
+		replace_once(
+			manifest,
+			'                installed.extend(install_own_folders(Path::new(&home), &root, &proxy));',
+			'                installed.extend(install_own_folders(Path::new(&home), &root, &proxy));\n'
+			'                #[cfg(all(target_os = "linux", feature = "flatpak"))]\n'
+			'                installed.extend(install_flatpak_browsers(Path::new(&home)));',
+		)
+	else:
+		replace_once(
+			manifest,
+			'    FIREFOX_FAMILY.iter().any(|dir| home.join(dir).is_dir())\n'
+			'        || config.join("mozilla/firefox").is_dir()',
+			'    FIREFOX_FAMILY.iter().any(|dir| home.join(dir).is_dir())\n'
+			'        || config.join("mozilla/firefox").is_dir()\n'
+			'        || (cfg!(feature = "flatpak") && home.join(FIREFOX_HOSTS).is_dir())',
+		)
+		replace_once(
+			manifest,
+			'                #[cfg(target_os = "macos")]\n'
+			'                if install_orion(Path::new(&home), &proxy) {\n'
+			'                    installed.push("Orion");\n'
+			'                }',
+			'                #[cfg(all(target_os = "linux", feature = "flatpak"))]\n'
+			'                installed.extend(install_flatpak_browsers(Path::new(&home)));\n'
+			'                #[cfg(target_os = "macos")]\n'
+			'                if install_orion(Path::new(&home), &proxy) {\n'
+			'                    installed.push("Orion");\n'
+			'                }',
+		)
 	replace_once(
 		socket,
 		'    let root = root.to_path_buf();\n'

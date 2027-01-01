@@ -69,15 +69,26 @@ modules:
         sha256: 6e51a2ada00f0011cc266f65d98922b403d7ad88f809ca2aa615a5fe1ce6e86c
         dest: node
       - type: archive
-        url: https://registry.npmjs.org/pnpm/-/pnpm-10.33.0.tgz
-        sha256: bfcc1bcbad279b13a516c446a75b3c58b6904b45d57a1951411015e50b751a80
+        url: https://registry.npmjs.org/pnpm/-/pnpm-12.29.0.tgz
+        sha256: 4548a52aa9ffc6cfe0e6c4f9cb3cd21a551743f2e9462bab8eb53de67a89c8d6
         dest: pnpm
+      - type: archive
+        only-arches:
+          - x86_64
+        url: https://registry.npmjs.org/@pnpm/exe.linux-x64/-/exe.linux-x64-12.29.0.tgz
+        sha256: 55813b04f78ed8baf7ab572cf998ab7707399a1a64cf53accb231455108d05e9
+        dest: pnpm-exe
+      - type: archive
+        only-arches:
+          - aarch64
+        url: https://registry.npmjs.org/@pnpm/exe.linux-arm64/-/exe.linux-arm64-12.29.0.tgz
+        sha256: a392d3421b185f5c4eb08b19a6e80db6be94152da546136fa90581878efb6943
+        dest: pnpm-exe
     build-commands:
       - install -Dm755 node/bin/node /app/libexec/flatpak-build-tools/node/bin/node
-      - install -d /app/libexec/flatpak-build-tools/node/pnpm/bin
-      - install -Dm644 pnpm/bin/pnpm.cjs /app/libexec/flatpak-build-tools/node/pnpm/bin/pnpm.cjs
+      - install -Dm755 pnpm-exe/pnpm /app/libexec/flatpak-build-tools/node/pnpm/pnpm-native
       - cp -a pnpm/dist /app/libexec/flatpak-build-tools/node/pnpm/dist
-      - printf '#!/bin/sh\nexec /app/libexec/flatpak-build-tools/node/bin/node /app/libexec/flatpak-build-tools/node/pnpm/bin/pnpm.cjs "$@"\n' > /app/libexec/flatpak-build-tools/node/bin/pnpm
+      - printf '#!/bin/sh\nexec /app/libexec/flatpak-build-tools/node/pnpm/pnpm-native "$@"\n' > /app/libexec/flatpak-build-tools/node/bin/pnpm
       - chmod 755 /app/libexec/flatpak-build-tools/node/bin/pnpm
   - name: intltool
     buildsystem: autotools
@@ -164,6 +175,7 @@ modules:
         CARGO_HOME: /run/build/bramble/cargo-home
         CARGO_NET_OFFLINE: 'true'
         PNPM_HOME: /run/build/bramble/pnpm-home
+        XDG_RUNTIME_DIR: /run/build/bramble/pnpm-runtime
         npm_config_offline: 'true'
     sources:
       - type: dir
@@ -184,6 +196,7 @@ modules:
         dest: packaging-icons
     build-commands:
       - install -d /app/bin /app/share/applications /app/share/metainfo
+      - install -d -m700 /run/build/bramble/pnpm-runtime
       - cd source && pnpm --store-dir ../pnpm-store install --offline --frozen-lockfile
       - cd source && pnpm --filter @vault/platform-desktop run build
       - cd source && cargo build --release --locked --offline --no-default-features --features flatpak --bin bramble-desktop --bin bramble-proxy --manifest-path clients/desktop/src-tauri/Cargo.toml

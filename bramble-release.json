@@ -1,9 +1,11 @@
 {
   "upstream_repo": "bramble-sh/bramble",
-  "version": "0.27.0",
-  "tag": "0.27.0-desktop",
-  "commit": "d2a0fe22f0b63417668472dfd8d8176c600e2d08",
-  "release_date": "2026-12-15",
-  "pnpm_version": "10.33.0",
-  "pnpm_sha256": "bfcc1bcbad279b13a516c446a75b3c58b6904b45d57a1951411015e50b751a80"
+  "version": "0.31.0",
+  "tag": "0.31.0-desktop",
+  "commit": "8ea495ac6cddc2230913873713c4d4974efd9455",
+  "release_date": "2026-12-31",
+  "pnpm_version": "12.29.0",
+  "pnpm_sha256": "4548a52aa9ffc6cfe0e6c4f9cb3cd21a551743f2e9462bab8eb53de67a89c8d6",
+  "pnpm_linux_x64_sha256": "55813b04f78ed8baf7ab572cf998ab7707399a1a64cf53accb231455108d05e9",
+  "pnpm_linux_arm64_sha256": "a392d3421b185f5c4eb08b19a6e80db6be94152da546136fa90581878efb6943"
 }

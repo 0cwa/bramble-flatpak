@@ -31,7 +31,7 @@ Maintainer reference for how `io.github._0cwa.Bramble` builds and adapts upstrea
 - **Tray icon temp directory (`src/lifetime.rs`):**
   - Sets `builder.temp_dir_path(...)` to `$XDG_RUNTIME_DIR/app/$FLATPAK_ID/tray-icon` when available (falling back to `app_cache_dir()/tray-icon`) so host StatusNotifierHosts can read the generated icon files.
 - **Browser native-messaging pairing (`src/manifest.rs`, `src/socket.rs`, `src/bin/proxy.rs`):**
-  - Adds `("Trivalent", "trivalent")` to the native `BROWSERS` table.
+  - Adds Trivalent to the native Chromium registry (Linux only in the structured upstream registry). Existing Flatpak browser bridge and permission allowlist are unchanged; new upstream browser paths are not automatically granted access.
   - Ignores `XDG_CONFIG_HOME` when locating native browser config directories so manifests target the host `~/.config` mounts instead of `~/.var/app/io.github._0cwa.Bramble/config`.
   - Treats `~/.mozilla/native-messaging-hosts` as sufficient to detect native Firefox.
   - Writes a host-side launcher `bramble-proxy-host` inside `app_data_dir()` running `exec flatpak run --command=bramble-proxy io.github._0cwa.Bramble "$@"`.
@@ -47,6 +47,6 @@ When `--offline` is passed, `prepare.py` requires the commit in `--repo` (or `.p
 
 ## Automated updates and verification
 
-- `scripts/update-bramble.py` updates `bramble-release.json`, `io.github._0cwa.Bramble.metainfo.xml`, and (when `packageManager` changes) the `pnpm` archive URL and SHA-256 in `io.github._0cwa.Bramble.yml`. Node.js and the bundled tray libraries are not updated automatically.
+- `scripts/update-bramble.py` updates `bramble-release.json`, `io.github._0cwa.Bramble.metainfo.xml`, and (when `packageManager` changes) the `pnpm` archive URL and SHA-256 in `io.github._0cwa.Bramble.yml`. For pnpm 11+, the updater also pins both official architecture-specific native executables. The build and preparation use those verified binaries with the shared pnpm distribution, not the downloading JavaScript wrapper. Offline preparation requires the matching native archive in the prepare cache (named `pnpm-exe.linux-x64-<version>.tgz` or `pnpm-exe.linux-arm64-<version>.tgz`). Node.js and the bundled tray libraries are not updated automatically.
 - `bash tests/check-publication.sh source` runs `tests/test_packaging.py`, `scripts/check-pages-artifact-contract.py`, `bash -n`, `desktop-file-validate`, `appstreamcli validate --no-net --pedantic`, and checks `bramble-release.json` / metainfo alignment, icons, required and forbidden manifest permissions, and HTTPS + SHA-256 pinning on all source URLs.
 - `bash tests/check-publication.sh installed <bundle.flatpak>` imports the built bundle into a temporary OSTree repo, verifies `ostree fsck`, app ID/command/runtime, `shared` / `filesystems` / session and system bus policies, required installed files, presence of `libayatana-appindicator3.so*`, and absence of leaked `/files/libexec/flatpak-build-tools`.
