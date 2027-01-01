@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import configparser
 import hashlib
+import io
 import importlib.util
 import json
 import os
@@ -14,6 +15,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 from unittest import mock
@@ -34,6 +36,42 @@ def load_module(name: str, relative_path: str):
 
 update_bramble = load_module("update_bramble", "scripts/update-bramble.py")
 contract = load_module("check_pages_artifact_contract", "scripts/check-pages-artifact-contract.py")
+prepare = load_module("prepare", "prepare.py")
+
+
+class PnpmNativePreparationTests(unittest.TestCase):
+    def test_verified_native_archive_without_bootstrap_or_network(self):
+        def archive(path, filename, content):
+            with tarfile.open(path, "w:gz") as tar:
+                member = tarfile.TarInfo(filename)
+                member.size = len(content)
+                tar.addfile(member, io.BytesIO(content))
+            return hashlib.sha256(path.read_bytes()).hexdigest()
+
+        with tempfile.TemporaryDirectory() as temp:
+            cache = Path(temp)
+            version = "12.29.0"
+            wrapper = cache / "pnpm.tgz"
+            wrapper_sha = archive(wrapper, "package/bin/pnpm.mjs", b"throw Error('must not run');")
+            for target, machine in (("linux-x64", "x86_64"), ("linux-arm64", "aarch64")):
+                filename = cache / f"pnpm-exe.{target}-{version}.tgz"
+                binary_sha = archive(filename, "package/pnpm", b"#!/bin/sh\nprintf '12.29.0\\n'\n")
+                key = update_bramble.native_pin_key(target)
+                options = dict(
+                    pnpm_version=version, pnpm_sha256=wrapper_sha, cache_dir=cache,
+                    pnpm_tarball=wrapper, native_pins={key: binary_sha}, offline=True,
+                )
+                with mock.patch.object(prepare.platform, "system", return_value="Linux"), \
+                     mock.patch.object(prepare.platform, "machine", return_value=machine), \
+                     mock.patch.object(prepare, "download_file") as download:
+                    command = prepare.resolve_pnpm_command(**options)
+                    self.assertEqual(len(command), 1)
+                    self.assertEqual(Path(command[0]).name, "pnpm-native")
+                    self.assertEqual(subprocess.check_output([*command, "--version"], text=True).strip(), version)
+                    download.assert_not_called()
+                    with self.assertRaisesRegex(SystemExit, "SHA256 mismatch"):
+                        prepare.resolve_pnpm_command(**{**options, "native_pins": {key: "0" * 64}})
+                    download.assert_not_called()
 
 
 class UpdateBrambleTests(unittest.TestCase):
@@ -122,6 +160,25 @@ class UpdateBrambleTests(unittest.TestCase):
         self.assertIn(f"sha256: {'c' * 64}", updated)
         with self.assertRaises(ValueError):
             update_bramble.update_manifest_pnpm(manifest + manifest, "10.34.0", new_sha)
+
+    def test_update_manifest_native_pnpm_pins_both_architectures(self):
+        pins = {
+            update_bramble.native_pin_key("linux-x64"): "b" * 64,
+            update_bramble.native_pin_key("linux-arm64"): "c" * 64,
+        }
+        manifest = "".join(
+            f"        url: {update_bramble.native_archive_url(target, '12.29.0')}\n"
+            f"        sha256: {'a' * 64}\n"
+            for target in update_bramble.PNPM_NATIVE_TARGETS
+        )
+        updated = update_bramble.update_manifest_native_pnpm(manifest, "12.30.0", pins)
+        for target in update_bramble.PNPM_NATIVE_TARGETS:
+            self.assertIn(update_bramble.native_archive_url(target, "12.30.0"), updated)
+            self.assertIn(pins[update_bramble.native_pin_key(target)], updated)
+        with self.assertRaises(ValueError):
+            update_bramble.update_manifest_native_pnpm(manifest + manifest, "12.30.0", pins)
+        with self.assertRaises(ValueError):
+            update_bramble.update_manifest_native_pnpm(manifest.splitlines()[0], "12.30.0", pins)
 
     def test_run_update_dereferences_annotated_tag_and_updates_pnpm(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -349,6 +406,16 @@ class PackagingConsistencyTests(unittest.TestCase):
         self.assertEqual(pin["tag"], f"{pin['version']}-desktop")
         self.assertRegex(pin["commit"], r"^[0-9a-f]{40}$")
         self.assertRegex(pin["pnpm_sha256"], r"^[0-9a-f]{64}$")
+        manifest = (ROOT / "io.github._0cwa.Bramble.yml").read_text()
+        self.assertEqual(
+            update_bramble.update_manifest_pnpm(manifest, pin["pnpm_version"], pin["pnpm_sha256"]),
+            manifest,
+        )
+        if int(pin["pnpm_version"].split(".")[0]) >= 11:
+            self.assertEqual(
+                update_bramble.update_manifest_native_pnpm(manifest, pin["pnpm_version"], pin),
+                manifest,
+            )
 
         metainfo = ET.fromstring((ROOT / "io.github._0cwa.Bramble.metainfo.xml").read_text(encoding="utf-8"))
         self.assertEqual(metainfo.findtext("id"), "io.github._0cwa.Bramble")
@@ -430,6 +497,12 @@ class PackagingConsistencyTests(unittest.TestCase):
             self.assertNotRegex(url, r"(?:^|/)(?:latest(?:/download)?|download/latest)(?:/|$)")
 
     def test_patches_apply_on_synthetic_source(self):
+        self._check_patches_apply_on_synthetic_source(structured=False)
+
+    def test_patches_apply_on_structured_browser_source(self):
+        self._check_patches_apply_on_synthetic_source(structured=True)
+
+    def _check_patches_apply_on_synthetic_source(self, *, structured):
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp) / "bramble"
             (src / "clients/desktop/src-tauri/src/bin").mkdir(parents=True)
@@ -554,6 +627,29 @@ class PackagingConsistencyTests(unittest.TestCase):
                 '}\n',
                 encoding="utf-8",
             )
+            if structured:
+                manifest_path = src / "clients/desktop/src-tauri/src/manifest.rs"
+                text = manifest_path.read_text()
+                text = text.replace(
+                    'const BROWSERS: &[(&str, &str)] = &[\n    ("Opera", "opera"),\n];',
+                    '#[cfg(target_os = "linux")]\nconst FIREFOX_HOSTS: &str = "native-messaging-hosts";',
+                ).replace(
+                    '    FIREFOX_FAMILY.iter().any(|dir| home.join(dir).is_dir())\n'
+                    '        || config.join("mozilla/firefox").is_dir()',
+                    '        .any(|dir| dir.is_dir());\n    if !present {',
+                ).replace(
+                    '                #[cfg(target_os = "macos")]\n'
+                    '                if install_orion(Path::new(&home), &proxy) {\n'
+                    '                    installed.push("Orion");\n'
+                    '                }',
+                    '                installed.extend(install_own_folders(Path::new(&home), &root, &proxy));',
+                )
+                manifest_path.write_text(text)
+                manifest_path.with_name("browsers.rs").write_text(
+                    'pub const CHROMIUM: &[Chromium] = &[\n    Chromium {\n'
+                    '        name: "Opera",\n        windows: None,\n    },\n];\n\n'
+                    '/// A browser that reads Firefox'
+                )
             subprocess.run([sys.executable, str(ROOT / "patches/apply.py"), str(src)], check=True)
             self.assertIn(
                 '"identifier": "io.github._0cwa.Bramble"',
@@ -574,7 +670,12 @@ class PackagingConsistencyTests(unittest.TestCase):
             manifest_rs = (src / "clients/desktop/src-tauri/src/manifest.rs").read_text(encoding="utf-8")
             self.assertIn("flatpak_proxy_wrapper()", manifest_rs)
             self.assertIn("exec flatpak run --command=bramble-proxy io.github._0cwa.Bramble", manifest_rs)
-            self.assertIn('("Trivalent", "trivalent")', manifest_rs)
+            if structured:
+                browsers = (src / "clients/desktop/src-tauri/src/browsers.rs").read_text()
+                self.assertIn('name: "Trivalent",\n        macos: None,\n        linux: Some("trivalent"),\n        windows: None,', browsers)
+                self.assertIn("install_own_folders(Path::new(&home), &root, &proxy)", manifest_rs)
+            else:
+                self.assertIn('("Trivalent", "trivalent")', manifest_rs)
             self.assertIn('pub(crate) const FLATPAK_BROWSER_HOSTS: &[(&str, &str, &str, bool)]', manifest_rs)
             self.assertIn('fn install_flatpak_browsers(home: &Path)', manifest_rs)
             self.assertIn('installed.extend(install_flatpak_browsers(Path::new(&home)));', manifest_rs)

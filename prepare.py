@@ -7,6 +7,7 @@ import argparse
 import hashlib
 import json
 import os
+import platform
 from pathlib import Path
 import re
 import shutil
@@ -59,6 +60,13 @@ def load_release_metadata(path: Path = DEFAULT_RELEASE_FILE) -> dict[str, str]:
 		raise SystemExit(f"invalid commit SHA in {path}: {data['commit']!r}")
 	if not re.fullmatch(r"[0-9a-f]{64}", data["pnpm_sha256"]):
 		raise SystemExit(f"invalid pnpm_sha256 in {path}: {data['pnpm_sha256']!r}")
+	if not re.fullmatch(r"\d+\.\d+\.\d+", data["pnpm_version"]):
+		raise SystemExit("invalid pnpm version")
+	if int(data["pnpm_version"].split(".")[0]) >= 11:
+		for target in ("linux_x64", "linux_arm64"):
+			key = f"pnpm_{target}_sha256"
+			if not re.fullmatch(r"[0-9a-f]{64}", str(data.get(key) or "")):
+				raise SystemExit(f"missing or invalid native pnpm digest: {key}")
 	return data
 
 
@@ -228,11 +236,13 @@ def resolve_pnpm_command(
 	pnpm_version: str,
 	pnpm_sha256: str,
 	cache_dir: Path,
+	native_pins: dict[str, str] | None = None,
 	pnpm_tarball: Path | None,
 	offline: bool,
 ) -> list[str]:
 	"""Return a command prefix executing the exact pinned pnpm version."""
-	system_pnpm = shutil.which("pnpm")
+	native = int(pnpm_version.split(".")[0]) >= 11
+	system_pnpm = None if native else shutil.which("pnpm")
 	if system_pnpm is not None:
 		probe = subprocess.run(
 			[system_pnpm, "--version"],
@@ -248,8 +258,8 @@ def resolve_pnpm_command(
 		)
 
 	extract_dir = cache_dir / f"pnpm-{pnpm_version}"
-	pnpm_cjs = extract_dir / "package/bin/pnpm.cjs"
-	if not pnpm_cjs.is_file():
+	entrypoint = extract_dir / ("package/bin/pnpm.mjs" if native else "package/bin/pnpm.cjs")
+	if native or not entrypoint.is_file():
 		if pnpm_tarball is not None:
 			tarball = pnpm_tarball.resolve()
 			if not tarball.is_file():
@@ -283,9 +293,45 @@ def resolve_pnpm_command(
 			shutil.rmtree(tmp_dir, ignore_errors=True)
 			raise
 
-	if not pnpm_cjs.is_file():
-		raise SystemExit(f"pinned pnpm entrypoint missing after extraction: {pnpm_cjs}")
-	return ["node", str(pnpm_cjs)]
+	if not entrypoint.is_file():
+		raise SystemExit(f"pinned pnpm entrypoint missing after extraction: {entrypoint}")
+	if not native:
+		return ["node", str(entrypoint)]
+
+	# pnpm 11+ ships a JS bootstrapping wrapper which can download an executable.
+	# Use the exact pinned native archive instead; never run that downloading wrapper.
+	target = {"x86_64": "linux-x64", "aarch64": "linux-arm64"}.get(platform.machine())
+	if platform.system() != "Linux" or target is None:
+		raise SystemExit("native pnpm preparation requires Linux x86_64 or aarch64")
+	key = "pnpm_" + target.replace("-", "_") + "_sha256"
+	digest = (native_pins or {}).get(key, "")
+	if not re.fullmatch(r"[0-9a-f]{64}", digest):
+		raise SystemExit(f"missing or invalid native pnpm digest: {key}")
+	archive_path = cache_dir / f"pnpm-exe.{target}-{pnpm_version}.tgz"
+	if not archive_path.is_file():
+		if offline:
+			raise SystemExit(f"offline native pnpm archive missing: {archive_path.name}")
+		download_file(
+			f"https://registry.npmjs.org/@pnpm/exe.{target}/-/exe.{target}-{pnpm_version}.tgz",
+			archive_path,
+		)
+	verify_sha256(archive_path, digest)
+	binary = extract_dir / "package/pnpm-native"
+	fd, temporary = tempfile.mkstemp(prefix=".pnpm-native.", dir=binary.parent)
+	try:
+		with os.fdopen(fd, "wb") as out, tarfile.open(archive_path, "r:gz") as archive:
+			member = archive.getmember("package/pnpm")
+			if not member.isfile():
+				raise SystemExit("native pnpm archive has no regular package/pnpm")
+			with archive.extractfile(member) as executable:
+				shutil.copyfileobj(executable, out)
+		os.chmod(temporary, 0o755)
+		os.replace(temporary, binary)
+	finally:
+		Path(temporary).unlink(missing_ok=True)
+	if run([str(binary), "--version"]) != pnpm_version:
+		raise SystemExit("native pnpm version mismatch")
+	return [str(binary)]
 
 
 def detect_sdk_installation() -> list[str]:
@@ -444,6 +490,7 @@ def prepare(
 		pnpm_cmd = resolve_pnpm_command(
 			pnpm_version=release["pnpm_version"],
 			pnpm_sha256=release["pnpm_sha256"],
+			native_pins=release,
 			cache_dir=effective_cache,
 			pnpm_tarball=pnpm_tarball,
 			offline=offline,
@@ -461,7 +508,10 @@ def prepare(
 			"--store-dir",
 			str(store),
 		]
-		run(fetch_args, cwd=source)
+		# Native pnpm uses runtime-directory operation locks. Keep them private,
+		# writable and separate from any host-session lock during preparation.
+		with tempfile.TemporaryDirectory(prefix="bramble-pnpm-runtime-") as runtime_dir:
+			run(fetch_args, cwd=source, env={**os.environ, "XDG_RUNTIME_DIR": runtime_dir})
 
 		# The SDK installs from the store at a different path inside Flatpak.
 		modules = source / "node_modules"

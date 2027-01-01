@@ -29,6 +29,39 @@ PNPM_SOURCE_RE = re.compile(
     r"(?P<sha>[0-9a-f]{64})"
 )
 
+PNPM_NATIVE_TARGETS = ("linux-x64", "linux-arm64")
+
+
+def native_pin_key(target: str) -> str:
+    return "pnpm_" + target.replace("-", "_") + "_sha256"
+
+
+def native_archive_url(target: str, version: str) -> str:
+    return f"https://registry.npmjs.org/@pnpm/exe.{target}/-/exe.{target}-{version}.tgz"
+
+
+def update_manifest_native_pnpm(manifest_text: str, version: str, pins: dict[str, str]) -> str:
+    """Update exactly one architecture-specific native pnpm source per target."""
+    for target in PNPM_NATIVE_TARGETS:
+        digest = pins[native_pin_key(target)]
+        if not SHA256_RE.fullmatch(digest):
+            raise ValueError(f"Invalid pnpm {target} digest")
+        prefix = native_archive_url(target, "")
+        prefix = prefix.removesuffix(".tgz")
+        pattern = re.compile(
+            r"(?P<prefix>url:[ \t]*" + re.escape(prefix) + r")"
+            r"\d+\.\d+\.\d+"
+            r"(?P<mid>\.tgz[ \t]*\n[ \t]*sha256:[ \t]*)"
+            r"[0-9a-f]{64}"
+        )
+        matches = list(pattern.finditer(manifest_text))
+        if len(matches) != 1:
+            raise ValueError(f"Expected exactly one pnpm {target} source, found {len(matches)}")
+        m = matches[0]
+        replacement = f"{m.group('prefix')}{version}{m.group('mid')}{digest}"
+        manifest_text = manifest_text[:m.start()] + replacement + manifest_text[m.end():]
+    return manifest_text
+
 
 def parse_desktop_version(tag_name: str) -> tuple[int, int, int] | None:
     """Return (major, minor, patch) for `<semver>-desktop` tags, else None."""
@@ -254,6 +287,14 @@ def run_update(
         "pnpm_version": pnpm_version,
         "pnpm_sha256": pnpm_sha256,
     }
+    if int(pnpm_version.split(".")[0]) >= 11:
+        for target in PNPM_NATIVE_TARGETS:
+            key = native_pin_key(target)
+            old = str(pin_data.get(key) or "")
+            new_pin[key] = (
+                old if pnpm_version == pin_data.get("pnpm_version") and SHA256_RE.fullmatch(old)
+                else hashlib.sha256(fetch_bytes(native_archive_url(target, pnpm_version))).hexdigest()
+            )
     new_pin_text = json.dumps(new_pin, indent=2) + "\n"
 
     metainfo_text = metainfo_path.read_text(encoding="utf-8")
@@ -261,6 +302,9 @@ def run_update(
 
     manifest_text = manifest_path.read_text(encoding="utf-8")
     new_manifest_text = update_manifest_pnpm(manifest_text, pnpm_version, pnpm_sha256)
+
+    if int(pnpm_version.split(".")[0]) >= 11:
+        new_manifest_text = update_manifest_native_pnpm(new_manifest_text, pnpm_version, new_pin)
 
     updates = (
         (pin_path, pin_text, new_pin_text),
